@@ -22,15 +22,23 @@ jobs:
         id: getsha
         run: |
           echo "Fetching latest commit SHA from Bidzina83/hermes-agent"
-          sha=$(git ls-remote https://github.com/Bidzina83/hermes-agent.git refs/heads/main | awk '{print $1}')
-          echo "sha=$sha" >> $GITHUB_OUTPUT
+          ref=$(git ls-remote --exit-code https://github.com/Bidzina83/hermes-agent.git refs/heads/main)
+          read -r sha _ <<< "$ref"
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid candidate Hermes commit"
+            exit 1
+          fi
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
 
       - name: Read current pinned SHA
         id: readcurrent
         run: |
-          file=.github/workflows/memory-ci.yml
-          cur=$(grep -oP "hermes-agent.git@\K[0-9a-f]{7,40}(?=#egg)" $file || true)
-          echo "current=$cur" >> $GITHUB_OUTPUT
+          sha=$(cat .github/hermes-agent.sha)
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid Hermes commit in .github/hermes-agent.sha"
+            exit 1
+          fi
+          printf 'current=%s\n' "$sha" >> "$GITHUB_OUTPUT"
 
       - name: Compare SHAs
         id: compare
@@ -60,20 +68,21 @@ jobs:
       - name: Run pytest against candidate SHA
         if: steps.compare.outputs.same == 'false'
         run: |
-          mkdir -p $GITHUB_WORKSPACE/.pytest_tmp
-          export PYTEST_ADDOPTS="--basetemp=$GITHUB_WORKSPACE/.pytest_tmp"
-          pytest -q
+          pytest -q --basetemp="$RUNNER_TEMP/hermes-bump-pytest"
 
       - name: Update pinned SHA
         if: steps.compare.outputs.same == 'false'
+        env:
+          HERMES_CANDIDATE_SHA: ${{ steps.getsha.outputs.sha }}
         run: |
-          sed -i -E "s#hermes-agent.git@[0-9a-f]{7,40}#hermes-agent.git@${{ steps.getsha.outputs.sha }}#" .github/workflows/memory-ci.yml
+          printf '%s\n' "$HERMES_CANDIDATE_SHA" > .github/hermes-agent.sha
 
       - name: Create PR to update pinned SHA
         if: steps.compare.outputs.same == 'false'
         uses: peter-evans/create-pull-request@v8
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          add-paths: .github/hermes-agent.sha
           commit-message: "ci: bump hermes_state pin to ${{ steps.getsha.outputs.sha }}"
           committer: GitHub <noreply@github.com>
           author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
@@ -83,7 +92,7 @@ jobs:
           body: |
             This PR was opened automatically by the auto-bump workflow.
 
-            It updates the pinned hermes_state commit in .github/workflows/memory-ci.yml to the tested SHA.
+            It updates the pinned hermes_state commit in .github/hermes-agent.sha to the tested SHA.
 
             If tests pass, please merge to keep CI reproducible and up-to-date.
 
