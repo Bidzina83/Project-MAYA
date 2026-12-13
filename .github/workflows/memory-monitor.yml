@@ -1,8 +1,7 @@
 name: Memory Monitor
 
 on:
-  schedule:
-    - cron: '0 * * * *' # hourly
+  # Manual only until the monitor is restored. This runner cannot check VPS memory.
   workflow_dispatch: {}
 
 permissions:
@@ -21,6 +20,25 @@ jobs:
       - name: Run registry monitor
         run: |
           PYTHONPATH=${{ github.workspace }} python3 plugins/memory/ingest/bin/registry_monitor.py --storage-root "${{ github.workspace }}" > report.json
+      - name: Validate registry report
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def reject_constant(value):
+              raise ValueError(f"Non-JSON value: {value}")
+
+          raw = Path("report.json").read_text(encoding="utf-8")
+          if not raw.strip():
+              raise SystemExit("Registry monitor produced no output; no report published.")
+          try:
+              report = json.loads(raw, parse_constant=reject_constant)
+          except ValueError as exc:
+              raise SystemExit(f"Registry monitor produced invalid JSON: {exc}") from None
+          if not isinstance(report, dict) or not report:
+              raise SystemExit("Registry report must be a non-empty JSON object.")
+          PY
       - name: Upload report artifact
         uses: actions/upload-artifact@v6
         with:
