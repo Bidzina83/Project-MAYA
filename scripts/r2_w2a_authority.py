@@ -41,7 +41,10 @@ def fixture(root,kind):
     target=parent/'business.sqlite3'; profile=root.name
     provision=root/'provision.json'
     put(provision,{'profile':profile,'actor':ACTOR,'destination':str(target),'operation':'initialize','rules':_rules(PolicyAuthorizationGateway((PolicyRule('memory.write',str(target),'initialize',ACTOR),))),'state_root':str(state),'allowed_parent':str(parent)})
-    pin=approval.digest(provision.read_bytes()); audit=DurablePilotAudit(root/'provision-audit.jsonl')
+    pin=approval.digest(provision.read_bytes())
+    if kind=='initialize':
+        return {'root':str(root),'state':str(state),'parent':str(parent),'docs':str(docs),'config':str(provision),'pin':pin,'target':str(target),'profile':profile,'provision':str(provision),'provision_pin':pin}
+    audit=DurablePilotAudit(root/'provision-audit.jsonl')
     try: receipt=provision_collection(provision,pin,state_root=state,allowed_parent=parent,audit=audit,require_supervisor=False)
     finally: audit.close()
     raw,admin_pin=enroll_collection(provision,pin,encoded(receipt),state_root=state,allowed_parent=parent,audit_records=records(root/'provision-audit.jsonl'),require_supervisor=False)
@@ -57,12 +60,19 @@ def fixture(root,kind):
                     svc=R2BusinessMemory(store,PolicyAuthorizationGateway(_decode_rules(POLICY)),ACTOR,audit,documents_root=docs,approved_names=tuple(CORPUS),policy_version='p1')
                     store.set_authority(svc._authority_binding())
                 finally: audit.close()
-            if kind=='restored':
-                store._renew_restored_identity(); cfg=json.loads(raw); cfg['collection_id']=store.collection_id(); cfg['rules']=[]; raw=encoded(cfg); config.write_bytes(raw); admin_pin=approval.digest(raw)
             if kind=='missing_marker':
                 with store._require_connection() as db: db.execute("DELETE FROM memory_metadata WHERE key='r2_authority'")
+            if kind=='restored':
+                restored=parent/'restored.sqlite3'; store.snapshot(restored)
+        if kind=='restored':
+            source_target=target; target=restored
+            with closing(R2Store(target)) as store:
+                store._renew_restored_identity(); cfg=json.loads(raw); cfg['collection_id']=store.collection_id(); cfg['rules']=[]; cfg['destination']=str(target); raw=encoded(cfg); config.write_bytes(raw); admin_pin=approval.digest(raw)
+            changed=json.loads(provision.read_bytes()); changed['destination']=str(target); changed['rules']=_rules(PolicyAuthorizationGateway((PolicyRule('memory.write',str(target),'initialize',ACTOR),)))
+            provision=root/'restored-provision.json'; put(provision,changed); pin=approval.digest(provision.read_bytes())
         if kind=='moved':
-            moved=parent/'moved.sqlite3'; target.rename(moved); target=moved; cfg=json.loads(raw); cfg['destination']=str(moved); raw=encoded(cfg); config.write_bytes(raw); admin_pin=approval.digest(raw)
+            from shutil import copyfile
+            moved=parent/'moved.sqlite3'; copyfile(target,moved); target=moved; cfg=json.loads(raw); cfg['destination']=str(moved); raw=encoded(cfg); config.write_bytes(raw); admin_pin=approval.digest(raw)
     if kind=='v1':
         old=parent/'legacy-v1.sqlite3'
         with closing(LocalSQLiteVectorRetriever(old)): pass
@@ -70,8 +80,13 @@ def fixture(root,kind):
     if kind=='v2':
         # Explicit old-schema marker fixture; not a historical V2 database.
         with closing(sqlite3.connect(target)) as db:
-            db.execute("UPDATE memory_metadata SET value='2' WHERE key='schema_version'")
-    return {'root':str(root),'state':str(state),'parent':str(parent),'docs':str(docs),'config':str(config),'pin':admin_pin,'target':str(target),'profile':profile,'collection_id':json.loads(raw)['collection_id'],'provision':str(provision),'provision_pin':pin,'receipt':receipt}
+            with db:
+                assert db.execute("UPDATE memory_metadata SET value='2' WHERE key='schema_version'").rowcount==1
+        with closing(sqlite3.connect(target.as_uri()+'?mode=ro',uri=True)) as db:
+            assert db.execute("SELECT value FROM memory_metadata WHERE key='schema_version'").fetchone()==('2',)
+    result={'root':str(root),'state':str(state),'parent':str(parent),'docs':str(docs),'config':str(config),'pin':admin_pin,'target':str(target),'profile':profile,'collection_id':json.loads(raw)['collection_id'],'provision':str(provision),'provision_pin':pin,'receipt':receipt}
+    if kind=='restored': result['source_target']=str(source_target)
+    return result
 
 
 def inspect(f):
@@ -88,7 +103,10 @@ def inspect(f):
 
 
 def fixture_assertions(f,kind):
-    snapshot=inspect(f); meta=dict(snapshot['metadata'])
+    snapshot=inspect(f)
+    if kind=='initialize':
+        assert snapshot=={'exists':False}; return snapshot
+    meta=dict(snapshot['metadata'])
     if kind=='v1': assert meta['schema_version']=='1'
     elif kind=='v2': assert meta['schema_version']=='2'
     else: assert meta['schema_version']=='3'
@@ -97,17 +115,33 @@ def fixture_assertions(f,kind):
         for name,raw in CORPUS.items():
             source=next(json.loads(s) for _,s in snapshot['sources'] if json.loads(s)['source_path']==name)
             record=next(json.loads(s) for _,s in snapshot['records'] if json.loads(s)['source_path']==name)
-            assert source['original_sha256']==approval.digest(raw) and record['id']==IDS[name] and record['content']==raw.decode()
-        if kind=='restored': assert meta['r2_collection_id']!=f['receipt']['collection_id'] and meta['r2_authority']=='unbound'
+            expected_source,expected_records=prepared(name,raw,1)
+            assert source==expected_source and all(record[k]==v for k,v in expected_records[0].items())
+            assert (IDS[name],raw.decode()) in snapshot['fts']
+        if kind=='missing_marker': assert 'r2_authority' not in meta
+        if kind=='moved': assert meta['r2_authority'].startswith('bound:') and Path(f['receipt']['destination']).is_file() and f['receipt']['destination']!=f['target']
+        if kind=='restored':
+            source=inspect({**f,'target':f['source_target']}); assert Path(f['target'])!=Path(f['source_target'])
+            assert dict(source['metadata'])['r2_collection_id']==f['receipt']['collection_id']!=meta['r2_collection_id'] and meta['r2_authority']=='unbound'
+            assert all(source[k]==snapshot[k] for k in ('sources','records','fts','pending'))
     assert not snapshot['pending']
     return snapshot
 
 
-def main(root,config_pin,policy_pin):
-    root=Path(root).resolve(); req=json.loads((root/'command.json').read_bytes()); f=req['fixture']; action=req['action']; audit=DurablePilotAudit(root/'audit.jsonl'); cancel=threading.Event()
-    if req['config_pin']!=config_pin or f['pin']!=config_pin or req['policy_pin']!=policy_pin: raise ValueError('startup_pin_mismatch')
+def main(root,authority_pin):
+    root=Path(root).resolve(); req=json.loads((root/'command.json').read_bytes())
+    authority,raw=approval.read(root/'startup-authority.json')
+    if approval.digest(raw)!=authority_pin: raise ValueError('startup_authority_pin')
+    f=authority['fixture']; action=authority['action']; config_pin=f['pin']; policy_pin=authority['policy_pin']
+    if req['action']!=action or req['fixture']!=f or req['config']!=f['config'] or req['config_pin']!=config_pin or req['policy_pin']!=policy_pin or req['policy_path']!=authority['policy_path'] or req.get('fault')!=authority['fault']:
+        raise ValueError('startup_scope_mismatch')
+    if authority['actor']!=ACTOR or authority['run_id']!=req['run_id'] or authority['label']!=req['label'] or root.name!=authority['label']:
+        raise ValueError('startup_identity_mismatch')
+    audit=DurablePilotAudit(root/'audit.jsonl'); cancel=threading.Event()
+    prohibited=[]
     def guard(event,args):
-        if event.startswith('socket.') or event in ('subprocess.Popen','os.system','os.startfile'): raise PermissionError('host_only')
+        if event.startswith('socket.') or event in ('subprocess.Popen','os.system','os.startfile'):
+            prohibited.append(event); raise PermissionError('host_only')
     sys.addaudithook(guard)
     trace=[]; stores=[]; owners=[]; original_execute=R2Store._execute; original_bind=R2Store.commit_binding; original_open=R2Store._open; original_close=R2Store.close; original_lock=Ownership._lock
     def execute(store,sql,*args,**kwargs):
@@ -121,18 +155,28 @@ def main(root,config_pin,policy_pin):
         original_lock(owner,key); owners.append(owner); trace.append('lock')
     R2Store._execute=execute; R2Store.commit_binding=bind; R2Store._open=opened; R2Store.close=closed; Ownership._lock=locked
     kw=dict(state_root=Path(f['state']),allowed_parent=Path(f['parent']),require_supervisor=False)
-    fault=req.get('fault'); reasons=[]
+    fault=authority['fault']; fault_hits=[]
+    class InjectedPersistenceError(OSError): pass
+    def fail_persistence(path,stage,value=None):
+        fact={'fault':fault,'stage':stage,'file':path.name,'exists':path.exists(),'sha256':approval.digest(path.read_bytes()) if path.exists() else None,'attempt_sha256':approval.digest(encoded(value)) if value is not None else None,'at':time.monotonic()}
+        put(root/'persistence-fault.json',fact); fault_hits.append(fact)
+        raise InjectedPersistenceError('audit_pre_effect_failed')
     try:
-        if action=='enroll':
-            raw,pin=enroll_collection(Path(f['provision']),f['provision_pin'],encoded(req.get('receipt',f['receipt'])),audit_records=records(Path(f['root'])/'provision-audit.jsonl'),**kw)
+        if action=='initialize':
+            if f['config']!=f['provision'] or config_pin!=f['provision_pin']: raise ActionDeniedError('startup_provision_pin')
+            result=provision_collection(Path(f['provision']),f['provision_pin'],audit=audit,**kw)
+        elif action=='enroll':
+            audit_path=Path(authority['provision_audit']); audit_raw=audit_path.read_bytes()
+            if approval.digest(audit_raw)!=authority['provision_audit_pin']: raise ActionDeniedError('startup_audit_pin')
+            raw,pin=enroll_collection(Path(f['provision']),f['provision_pin'],encoded(req['receipt']),audit_records=[json.loads(line) for line in audit_raw.splitlines()],**kw)
             result={'config':json.loads(raw),'pin':pin}
         elif action=='legacy':
             with closing(R2Store(Path(f['target']))) as store:
                 svc=R2BusinessMemory(store,PolicyAuthorizationGateway(()),ACTOR,audit,documents_root=Path(f['docs']),approved_names=(),policy_version='p1'); svc.bind_restored_policy(trusted_gateway=PolicyAuthorizationGateway((PolicyRule('memory.write',f['collection_id'],'bind_policy',ACTOR),)))
         else:
-            host=SnapshotHost(Path(f['config']),f['pin'],profile=f['profile'],console=sys.stdin,output=sys.stdout,cancelled=cancel,audit=audit,documents_root=Path(f['docs']),approved_names=tuple(CORPUS),**kw)
+            host=SnapshotHost(Path(f['config']),config_pin,profile=f['profile'],console=sys.stdin,output=sys.stdout,cancelled=cancel,audit=audit,documents_root=Path(f['docs']),approved_names=tuple(CORPUS),**kw)
             if req.get('actor',ACTOR)!=host.actor or req.get('destination',f['target'])!=str(host.path) or req.get('collection_id',f['collection_id'])!=host.collection_id: raise ActionDeniedError('scope_mismatch')
-            policy=encoded(req.get('policy',POLICY)); policy_path=Path(req['policy_path']); policy_pin=req['policy_pin']
+            policy=encoded(req['policy']); policy_path=Path(authority['policy_path'])
             def check_policy():
                 if approval.digest(policy_path.read_bytes())!=policy_pin or policy_path.read_bytes()!=policy: raise ActionDeniedError('scope_changed')
             check_policy(); original_scope=host.review._scope
@@ -141,35 +185,46 @@ def main(root,config_pin,policy_pin):
             def answer(expires):
                 raw=(root/'console.txt').read_bytes(); info=prompt_info(raw); review=json.loads(raw.splitlines()[-2]); review['policy_sha256']=policy_pin
                 if fault in ('consume_write','consume_readback','terminal_write','terminal_readback','terminal_race'):
-                    original=approval.publish
+                    original=approval.publish; original_read=approval.read
+                    def inject_read(path):
+                        kind='consumed.json' if fault=='consume_readback' else 'review-terminal.json'
+                        if fault in ('consume_readback','terminal_readback') and path.name==kind and path.exists():
+                            fail_persistence(path,'readback')
+                        return original_read(path)
                     def inject(path,value):
                         if fault=='terminal_race' and path.name=='review-terminal.json':
                             put(root/'terminal-lock-held.json',{'at':time.monotonic()})
                             until=time.monotonic()+2
                             while not (root/'late-helper-ready.json').exists() and time.monotonic()<until: time.sleep(.005)
                             if not (root/'late-helper-ready.json').exists(): raise RuntimeError('race_barrier_missing')
-                            return original(path,value)
+                            written=original(path,value)
+                            put(root/'terminal-published.json',{'at':time.monotonic(),'sha256':approval.digest(written)})
+                            return written
                         kind='consumed.json' if fault.startswith('consume') else 'review-terminal.json'
-                        if fault!='terminal_race' and path.name==kind:
-                            if fault.endswith('readback'): original(path,value)
-                            raise OSError('audit_pre_effect_failed')
+                        if fault in ('consume_write','terminal_write') and path.name==kind:
+                            fail_persistence(path,'write',value)
                         return original(path,value)
-                    approval.publish=inject
+                    approval.publish=inject; approval.read=inject_read
                 def wait(seconds):
                     if (root/'cancel.json').exists(): cancel.set()
                     time.sleep(seconds)
                 value=approval.await_decision(root,review,info['nonce'],expires,cancelled=cancel,run_root=approval.W2A_OUT,sleep=wait)
+                if fault in ('config_change','policy_change','data_change','cancel_after'):
+                    if value!=info['nonce'] or approval.read(root/'consumed.json')[0]['outcome']!='approved': raise RuntimeError('fault_requires_accepted_approval')
+                    put(root/'scope-fault-barrier.json',{'fault':fault,'consumed_sha256':approval.digest((root/'consumed.json').read_bytes()),'at':time.monotonic()})
                 if fault=='config_change':
                     changed=json.loads(Path(f['config']).read_bytes()); changed['actor']='foreign'; Path(f['config']).write_bytes(encoded(changed))
                 if fault=='policy_change':
                     changed=json.loads(policy); changed[1]['decision']='deny'; policy_path.write_bytes(encoded(changed))
                 if fault=='data_change':
                     with closing(sqlite3.connect(f['target'])) as db:
-                        db.execute("UPDATE r2_sources SET source_json=json_set(source_json,'$.retention','fixture_changed')")
+                        with db: db.execute("UPDATE r2_sources SET source_json=json_set(source_json,'$.retention','fixture_changed')")
                 if fault=='cancel_after': cancel.set()
-                if fault in ('consume_write','consume_readback','terminal_write','terminal_readback') and not value:
+                if fault in ('consume_write','consume_readback') and not value and len(fault_hits)==1:
                     raise ActionDeniedError('audit_pre_effect_failed')
-                if not value and time.monotonic()>=expires: print('Approval expired. No request sent. Cleanup in progress.',flush=True)
+                if not value and time.monotonic()>=expires:
+                    notified=time.monotonic(); print('Approval expired. No request sent. Cleanup in progress.',flush=True)
+                    put(root/'expiry-notified.json',{'at':notified,'deadline':expires})
                 return value
             host._console_answer=answer
             if action=='replay':
@@ -185,7 +240,7 @@ def main(root,config_pin,policy_pin):
         report={'result':result}
     except Exception as exc: report={'reason':str(exc),'error':type(exc).__name__}
     finally: audit.close()
-    report.update(pid=os.getpid(),trace=trace,cleanup_verified=all(getattr(s,'_connection',None) is None for s in stores) and all(not o._held and not o.unresolved for o in owners))
+    report.update(pid=os.getpid(),trace=trace,fault_hits=fault_hits,authority_sha256=authority_pin,forbidden_attempts=prohibited,cleanup_verified=all(getattr(s,'_connection',None) is None for s in stores) and all(not o._held and not o.unresolved for o in owners))
     put(root/'report.json',report); print('W2A_RESULT',flush=True)
     return 0 if 'result' in report else 2
 
