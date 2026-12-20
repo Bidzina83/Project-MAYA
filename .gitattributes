@@ -33,6 +33,9 @@
 /.github/workflows/*.yml text eol=lf
 /tests/test_ci_workflows.py text eol=lf
 /AGENTS.md text eol=lf
+/src/project_maya/r1_system_instruction.txt text eol=lf
+/docs/product/project-maya-product-specification-v3.md text eol=lf
+/docs/product/maya-trusted-runtime-scope-and-release-plan.md text eol=lf
 /PROJECT_MAYA.md text eol=lf
 /docs/product/project-maya-product-specification-v2.md text eol=lf
 /docs/architecture/maya_governance_integration_plan.md text eol=lf

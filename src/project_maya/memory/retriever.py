@@ -128,6 +128,9 @@ class GovernedMemoryRetriever:
 
     def remember(self, document: dict[str, Any]) -> None:
         memory_id = _memory_id(document)
+        if self._r2_backend() is not None:
+            self._check_collection('remember')
+            raise ActionDeniedError('r2_generic_write_disabled')
         self._authorize(
             capability="memory.write",
             target=memory_id,
@@ -143,7 +146,9 @@ class GovernedMemoryRetriever:
             operation="recall",
             metadata={"memory_id": memory_id},
         )
-        return self._memory.recall(memory_id)
+        record = self._memory.recall(memory_id)
+        backend = self._r2_backend()
+        return backend.validate_admitted(self, record) if backend is not None else record
 
     def search(
         self,
@@ -152,6 +157,10 @@ class GovernedMemoryRetriever:
         category: str | None = None,
         limit: int = 10,
     ) -> list[dict[str, Any]]:
+        backend = self._r2_backend()
+        if backend is not None:
+            self._check_collection('search')
+            return backend.governed_search(self, query, category, limit)
         self._authorize(
             capability="memory.read",
             target=category or "*",
@@ -168,6 +177,11 @@ class GovernedMemoryRetriever:
         category: str | None = None,
         limit: int = 10,
     ) -> list[dict[str, Any]]:
+        if self._r2_backend() is not None:
+            self._check_collection('hybrid_search')
+            if query_vector is not None:
+                raise ActionDeniedError('r2_vectors_disabled')
+            return self.search(query, category=category, limit=limit)
         self._authorize(
             capability="memory.read",
             target=category or "*",
@@ -189,7 +203,22 @@ class GovernedMemoryRetriever:
             metadata={"source_ref": source_ref},
         )
 
+    def authorize_source_operation(self, source_ref: str, operation: str) -> None:
+        self._authorize(capability="memory.ingest" if operation in {"import", "refresh"} else "memory.write",
+                        target=source_ref, operation=operation, metadata={"source_ref": source_ref})
+
+    def authorize_record_write(self, memory_id: str, operation: str) -> None:
+        self._authorize(capability="memory.write", target=memory_id, operation=operation,
+                        metadata={"memory_id": memory_id})
+
+    def authorize_candidate_search(self) -> None:
+        self._authorize(capability="memory.read", target="business_document", operation="search",
+                        metadata={"category": "business_document"})
+
     def authorize_embedding_rebuild(self, memory_ids: list[str]) -> None:
+        if self._r2_backend() is not None:
+            self._check_collection('rebuild_embedding')
+            raise ActionDeniedError('r2_embeddings_disabled')
         for memory_id in memory_ids:
             self._authorize(
                 capability="memory.write",
@@ -206,6 +235,19 @@ class GovernedMemoryRetriever:
         operation: str,
         metadata: dict[str, str],
     ) -> None:
+        self._check_collection(operation)
+        self._authorize_policy(capability=capability,target=target,operation=operation,metadata=metadata)
+
+    def _r2_backend(self):
+        backend = self._memory._retriever
+        return backend if getattr(backend, 'requires_collection_binding', False) else None
+
+    def _check_collection(self, operation):
+        backend = self._r2_backend()
+        if backend is not None:
+            backend.check_governed(self, operation)
+
+    def _authorize_policy(self, *, capability, target, operation, metadata):
         action = ActionRequest(
             actor_id=self._actor_id,
             capability=capability,

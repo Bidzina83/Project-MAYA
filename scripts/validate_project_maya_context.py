@@ -1,7 +1,7 @@
 """Validate Project MAYA's canonical product-context files.
 
 This guard prevents product work from silently drifting away from the approved
-Specification V2 architecture. It intentionally checks stable anchor text
+Specification V3 trusted-runtime scope. It intentionally checks stable anchor text
 rather than exact file hashes so normal editorial improvements remain possible.
 """
 
@@ -23,43 +23,56 @@ REQUIRED_FILES = (
     RequiredFile(
         path="AGENTS.md",
         anchors=(
-            "docs/product/project-maya-product-specification-v2.md",
+            "docs/product/project-maya-product-specification-v3.md",
             "If implementation instructions conflict with the product specification",
-            "Hermes executes Maya. Local governance authorizes Maya.",
+            "Trusted-runtime limitation:",
             "Do not create fake runtimes, duplicate plugin registries",
-            "Telegram always uses a customer-owned bot and token.",
-            "Broker mode is one enum: `runtime`, `setup_only`, or `disabled`.",
+            "Production activation remains blocked.",
+            "R0 completion does not authorize R1 execution.",
             "Do not use an ambiguous `metabase.db_path`.",
-            "Runtime, governance, connector, model, secrets, and threat-model contracts",
+            "compromised Hermes, dependencies or same-user code",
         ),
     ),
     RequiredFile(
         path="PROJECT_MAYA.md",
         anchors=(
-            "docs/product/project-maya-product-specification-v2.md",
+            "docs/product/project-maya-product-specification-v3.md",
             "Maya Standard",
             "Maya Enterprise",
-            "The public `Agent` is a lifecycle facade over a concrete `AgentRuntime`.",
-            "workflow may bypass local authorization.",
+            "Trusted-runtime limitation:",
+            "Production activation remains blocked.",
             "Key-value `read` and `write` methods are not the canonical memory contract.",
-            "Metabase application database",
-            "Valid editions are `standard` and `enterprise`.",
+            "No real inference, customer-data use, rebuild or release follows automatically.",
+            "compromised Hermes, dependencies or same-user code",
+        ),
+    ),
+    RequiredFile(
+        path="docs/product/project-maya-product-specification-v3.md",
+        anchors=(
+            "**Version:** 3 - Trusted-Runtime Standard",
+            "**Status:** Approved product scope and release contract",
+            "Core execution runtime:** Hermes Agent",
+            "Trusted-runtime limitation:",
+            "compromised Hermes, dependencies or same-user code",
+            "Local audit is not tamper-proof",
+            "Production activation remains blocked.",
+            "## 10. Release Gates And Current Authorization",
+            "## 11. V2 Requirement Disposition",
+            "## 12. Stop Rule",
+        ),
+    ),
+    RequiredFile(
+        path="docs/product/maya-trusted-runtime-scope-and-release-plan.md",
+        anchors=(
+            "scope and release plan approved on 2026-12-11",
+            "project-maya-product-specification-v3.md",
+            "### R0:", "### R1:", "### R2:", "### R3:", "### R4:", "### R5:",
+            "## 5. Trusted-Runtime Limitations",
         ),
     ),
     RequiredFile(
         path="docs/product/project-maya-product-specification-v2.md",
-        anchors=(
-            "## Version 2",
-            "**Status:** Approved product architecture specification",
-            "Core execution runtime:** Hermes Agent",
-            "No connector, plugin, skill, workflow, model adapter, or broker callback may",
-            "Key-value `read` and `write` methods are not the persistent-memory contract.",
-            "Broker mode is one enum:",
-            "Maya does not provide a shared Maya-managed Telegram bot.",
-            "Metabase is Maya's included, open-source business-intelligence",
-            "## 22. Implementation Roadmap",
-            "## 23. Acceptance Criteria",
-        ),
+        anchors=("## Superseded By V3", "Historical specification, not current implementation instructions."),
     ),
 )
 
@@ -76,7 +89,7 @@ def validate(root: Path) -> list[str]:
         for anchor in required.anchors:
             if anchor not in text:
                 errors.append(
-                    f"{required.path} is missing required V2 anchor: {anchor!r}"
+                    f"{required.path} is missing required V3 context anchor: {anchor!r}"
                 )
     return errors
 
@@ -99,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
             print(error, file=sys.stderr)
         return 1
 
-    print("Project MAYA product context is present and aligned with V2 anchors.")
+    print("Project MAYA product context is present and aligned with V3 trusted-runtime anchors.")
     return 0
 
 

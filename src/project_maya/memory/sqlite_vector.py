@@ -21,8 +21,9 @@ class LocalSQLiteVectorRetriever:
     Vector indexes are derived data and can be rebuilt from stored embeddings.
     """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, read_only: bool = False) -> None:
         self._path = path
+        self._read_only = read_only
         self._lock = threading.RLock()
         self._connection: sqlite3.Connection | None = None
         self._open()
@@ -252,12 +253,35 @@ class LocalSQLiteVectorRetriever:
                 self._connection = None
 
     def _open(self) -> None:
+        if self._read_only:
+            connection = sqlite3.connect(self._path.resolve().as_uri() + "?mode=ro",
+                                         uri=True, timeout=0.25, check_same_thread=False)
+            try:
+                connection.execute("PRAGMA query_only = ON")
+                connection.execute("PRAGMA busy_timeout = 250")
+                row = connection.execute("SELECT value FROM memory_metadata WHERE key='schema_version'").fetchone()
+                if row != (str(SCHEMA_VERSION),):
+                    raise ValueError("Unrecognized read-only memory schema")
+                connection.execute("SELECT document_json FROM memory_records LIMIT 0")
+                connection.execute("SELECT record_id FROM memory_records_fts LIMIT 0")
+                if connection.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                    raise ValueError("Invalid read-only memory database")
+            except Exception:
+                connection.close()
+                raise
+            self._connection = connection
+            return
         self._path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(
             self._path,
             timeout=30.0,
             check_same_thread=False,
         )
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE name='memory_metadata'").fetchone():
+            version = connection.execute("SELECT value FROM memory_metadata WHERE key='schema_version'").fetchone()
+            if version != (str(SCHEMA_VERSION),):
+                connection.close()
+                raise ValueError("Unrecognized writable memory schema")
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 30000")
         connection.execute("PRAGMA journal_mode = WAL")
@@ -309,8 +333,12 @@ class LocalSQLiteVectorRetriever:
         with self._lock:
             connection = self._require_connection()
             with connection:
-                self._validate_embedding_dimensions(connection, prepared)
-                for values in prepared:
+                self._write_prepared(connection, prepared)
+
+    def _write_prepared(self, connection, prepared):
+        """Write records and FTS rows within the caller's transaction."""
+        self._validate_embedding_dimensions(connection, prepared)
+        for values in prepared:
                     connection.execute(
                         """
                         INSERT INTO memory_records(
@@ -397,7 +425,7 @@ def inspect_local_vector_store(path: Path) -> dict[str, Any]:
 
     if not path.is_file():
         return {"status": "missing", "records": 0, "vectors": 0}
-    connection = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         integrity = str(connection.execute("PRAGMA integrity_check").fetchone()[0])
         version_row = connection.execute(

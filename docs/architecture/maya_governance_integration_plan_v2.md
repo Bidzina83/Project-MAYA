@@ -1,5 +1,13 @@
 # Maya Governance Integration Plan - Revision 2
 
+## Historical Plan Status For Path A (2026-12-11)
+
+Product Specification V3 and the approved Stage 5 Path A R0-R5 release plan
+supersede this plan's next-step instructions for the first product. Gate A and
+restricted execution remain historical/unqualified, not requirements satisfied
+by the trusted-runtime pilot. Do not resume this sequence without a separate
+Path B decision. Preserve the original evidence and instructions below as history.
+
 ## Decision And Status
 
 Approved document-level direction on 2026-10-14: reduce internal enforcement

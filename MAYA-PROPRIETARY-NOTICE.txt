@@ -1,0 +1,17 @@
+Project MAYA - Proprietary Software Notice
+
+Copyright (c) 2026 Bidzina Tsereteli. All rights reserved.
+
+Maya-owned code is proprietary. No MIT or other open-source license is granted
+for Maya-owned code by this package or its metadata.
+
+This synthetic pilot package is prepared for internal evaluation at the
+copyright holder's direction. This notice does not grant permission for
+redistribution, customer deployment, or commercial use by third parties.
+Customer license terms are not issued by this evaluation package; this notice
+is not a customer end-user license agreement.
+
+Separately identified third-party components, including Hermes Agent, Python,
+and their dependencies, remain governed by their own licenses. Their copyright
+and license notices are retained separately. This notice does not relicense or
+claim ownership of third-party code.

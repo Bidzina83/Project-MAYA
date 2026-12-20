@@ -1,5 +1,100 @@
 # Project Maya Product Specification
 
+## Superseded By V3 (2026-12-11)
+
+Historical specification, not current implementation instructions. The user
+approved Stage 5 Path A and authorized R0. [Product Specification V3](project-maya-product-specification-v3.md)
+is now authoritative for scope, trust and release policy. Earlier status and
+next-step statements below are retained as history; they do not require Gate A,
+containment, Enterprise or default Metabase in the first V3 release. V3 does not
+claim those historical requirements were satisfied. Evidence is not relabeled.
+
+## Accepted Local Trial And Stage 5 Path A Proposal (2026-12-11)
+
+The user accepted bounded local-machine trial results and authorized Stage 5
+Path A planning. The [trusted-runtime scope and release proposal](maya-trusted-runtime-scope-and-release-plan.md)
+describes a narrower document-Q&A product with application-level governance,
+not containment or prevention of malicious-runtime/same-user bypass. It is
+pending scope approval, not a replacement of the requirements below. Its R0
+requires an explicit versioned specification revision and alignment of coupled
+context/validation before implementation; Path A cannot claim compliance with
+V2's restricted-execution requirement. Real inference, customer-data activation,
+pin/package changes, redistribution and production remain unauthorized.
+
+## Stage 4 Acceptance And Local Trial (2026-12-11)
+
+The user accepted bounded Stage 4 package results and changed the trial target
+to a local machine, not a clean VM. See
+[the local trial runbook](../architecture/maya_reset_local_machine_trial.md).
+This is a synthetic compatibility and human-console check on the accepted ZIP,
+not clean-machine qualification or permission for customer data, real inference,
+public redistribution or production use.
+
+## Stage 4 Packaging Authorization (2026-12-11)
+
+The user accepted corrected bounded entry results and authorized packaging,
+provenance, notices and extracted verification. Maya-owned code is proprietary,
+copyright Bidzina Tsereteli, rather than MIT; bundled third-party components
+retain their own licenses. The internal synthetic package does not issue
+customer license terms or qualify production. See
+[the packaging record](../architecture/maya_reset_stage4_packaging.md).
+
+## Stage 4 Installed Pilot Entry (2026-12-11)
+
+The user authorized the ordinary installed synthetic pilot entry and bounded
+tests; see [the entry contract](../architecture/maya_reset_stage4_entry.md).
+It does not alter supported production enforcement, Hermes pins or customer-data
+policy. Installed-wheel tests, portable-package qualification and the eventual
+trust-model decision remain distinct gates.
+
+## Stage 3 Acceptance And Stage 4 Preparation (2026-12-11)
+
+The user accepted bounded synthetic Stage 3 results and authorized repair of
+legacy SQLite inspection/doctor failures and
+[Stage 4 preparation](../architecture/maya_reset_stage4_preparation.md). This
+does not qualify an installed Windows artifact or activate customer-data use,
+production governance or bypass prevention. The original trust-model decision
+after the pilot remains open.
+
+## Bounded Stage 2 Acceptance And Stage 3 Design (2026-12-11)
+
+The user accepted the corrected synthetic Stage 2 results and authorized
+[Stage 3 design](../architecture/maya_reset_stage3_design.md) for governed
+business memory, and subsequently approved its implementation and bounded synthetic
+tests. It preserves
+separate business/operational stores, local authorization and synthetic-only
+testing; no customer-data, production or bypass-prevention qualification follows.
+
+## Stage 0b Synthetic Pilot Approval (2026-12-11)
+
+The user approved [Stage 2](../architecture/maya_reset_stage2_design.md)
+implementation and bounded synthetic tests on 2026-12-11. This is not production,
+business-memory, connector or real-inference authorization or acceptance.
+The user also approved the four consolidated Stage 2 review corrections and
+bounded retests, recorded in
+[the correction contract](../architecture/maya_reset_stage2_review_corrections.md).
+Implementation authorization is not result acceptance or Stage 3 activation.
+
+The user approved the reset plan's bounded unsandboxed synthetic characterization
+using Hermes fork commit b13e2fd6948a59eeb59fe618914147d97a2ee90a with frozen dependency
+inputs. This experimental exception does not authorize customer data, external
+inference, production activation or a change to supported runtime pins. All
+production protection requirements and Gate A remain unchanged.
+
+## Reset Pilot Planning Proposal (2026-12-11)
+
+The experimental plan is [Maya Reset](../architecture/maya_project_reset_demo.md).
+It proposes learning and testing one synthetic Windows/Hermes/Maya workflow
+without OS containment, subject to explicit approval of that bounded exception.
+This is not a replacement product specification or authorization to weaken the
+requirements below. Restricted-execution Gate A, pins and production activation
+remain unchanged. Pilot success requires a separate product decision before
+either revising the trust model or pursuing enforceable bypass prevention.
+For this proposal the runtime source is `https://github.com/Bidzina83/hermes-agent`.
+The first step is read-only fork review and compatibility assessment; an exact
+commit must be selected before characterization. No implicit upstream substitution,
+patch removal or change to the supported product runtime pin is authorized.
+
 ## Version 2
 
 **Product:** Maya the Info Manager
@@ -8,7 +103,7 @@
 
 **Core execution runtime:** Hermes Agent
 
-**Status:** Approved product architecture specification
+**Status:** Historical approved architecture, superseded by V3
 
 ## 1. Product Definition
 

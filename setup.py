@@ -28,7 +28,8 @@ setup(
     packages=packages,
     package_dir={"": "src"},
     include_package_data=False,
-    package_data={'': ['plugin.yaml', 'packaged_skills/*/SKILL.md']},
+    package_data={'': ['plugin.yaml', 'packaged_skills/*/SKILL.md'],
+                  'project_maya': ['r1_system_instruction.txt']},
     python_requires='>=3.11,<3.14',
     install_requires=[
         HERMES_RUNTIME_REQUIREMENT,

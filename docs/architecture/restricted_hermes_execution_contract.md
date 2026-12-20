@@ -1,5 +1,13 @@
 # Restricted Hermes Execution And Customer-Protection Contract
 
+## Historical Status For Path A (2026-12-11)
+
+The approved V3 trusted-runtime scope supersedes this contract as the current
+first-release requirement. It has not satisfied this stronger contract. Preserve
+this document and its evidence for a separately approved Path B evaluation;
+do not resume its next steps as Path A work. See
+`docs/product/project-maya-product-specification-v3.md` for current authority.
+
 ## Status
 
 Approved architectural requirements on 2026-10-14; enforcement implementation,

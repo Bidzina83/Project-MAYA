@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PROTECTED = (
     ".gitattributes", "AGENTS.md", "PROJECT_MAYA.md",
     "docs/product/project-maya-product-specification-v2.md",
+    "docs/product/project-maya-product-specification-v3.md",
+    "docs/product/maya-trusted-runtime-scope-and-release-plan.md",
     "docs/architecture/governance_g2_existing_session_recognition.md",
     "docs/architecture/governance-g2-recognition.json",
     "patches/hermes/0030-existing-session-recognition.patch",
