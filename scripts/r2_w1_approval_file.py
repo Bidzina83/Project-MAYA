@@ -15,6 +15,8 @@ OUT=ROOT/'.codex-build/r2-w1-approval-file-3'
 LIMIT=65536
 INTERACTIVE={'W03','W04-stale','W04','W06','W07','W08','W09','W11'}
 W2A_OUT=ROOT/'.codex-build/r2-w2a-authority-1'
+W2B_OUT=ROOT/'.codex-build/r2-w2b-lifecycle-1'
+W2C_OUT=ROOT/'.codex-build/r2-w2c-completion-1'
 
 
 def encoded(value):
@@ -79,7 +81,7 @@ def scope(path,run_root=OUT):
     base=canonical(run_root); path=canonical(path)
     if path.name!='challenge.json' or path.parent.parent!=base: raise ValueError('challenge_path')
     freeze,freeze_raw=read(base/'freeze.json')
-    allowed=INTERACTIVE if freeze.get('revision')==6 else set(freeze.get('interactive',[])) if freeze.get('revision')=='W2-A' else set()
+    allowed=INTERACTIVE if freeze.get('revision')==6 else set(freeze.get('interactive',[])) if freeze.get('revision') in ('W2-A','W2-B','W2-C') else set()
     if path.parent.name not in allowed: raise ValueError('challenge_path')
     if not isinstance(freeze.get('run_id'),str): raise ValueError('run_scope')
     command,command_raw=read(path.parent/'command.json')
@@ -100,7 +102,8 @@ def current(path,run_root=OUT):
 def verify_frozen_sources(freeze,*,source_root=ROOT):
     sources=freeze.get('sources')
     if type(sources) is not dict or not sources: raise ValueError('source_inventory_missing')
-    required=({'check_r2_w2a.py','r2_w2a_authority.py','r2_w2a_submit.py','r2_w1_approval_file.py'} if freeze.get('revision')=='W2-A' else {'check_r2_w1_approval_file.py','r2_w1_approval_file.py','r2_w1_submit_decision.py','check_r2_w1.py','r2_w1_workflow.py'})
+    required=({'check_r2_w2b.py','r2_w2b_host.py','r2_w2b_submit.py','r2_w1_approval_file.py'} if freeze.get('revision')=='W2-B' else {'check_r2_w2a.py','r2_w2a_authority.py','r2_w2a_submit.py','r2_w1_approval_file.py'} if freeze.get('revision')=='W2-A' else {'check_r2_w1_approval_file.py','r2_w1_approval_file.py','r2_w1_submit_decision.py','check_r2_w1.py','r2_w1_workflow.py'})
+    if freeze.get('revision')=='W2-C': required={'check_r2_w2c.py','r2_w2c_host.py','r2_w2c_submit.py','r2_w1_approval_file.py'}
     seen=set()
     for name,expected in sources.items():
         path=canonical(name)

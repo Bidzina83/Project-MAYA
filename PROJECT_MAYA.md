@@ -217,10 +217,19 @@ See `docs/architecture/maya_r2_w1_approval_file_runbook.md`. No implementation
 or execution without separate approval. The operator accepted all 12 W1
 observations from the third approval-file trial as bounded integration success:
 `docs/architecture/maya_r2_w1_acceptance.md`. Preserve all nine failed W1 runs
-and paid R1 history. W2 design only:
-`docs/architecture/maya_r2_w2_memory_lifecycle_design.md`. No implementation
-or execution until separate approval; no automatic retry or W3 advance.
-W2-W4 are later gates. No real data,
+and paid R1 history. The operator accepted W2-A as a bounded success: 48/48
+observations, 57 host commands and 1,791 verified evidence hashes. See
+`docs/architecture/maya_r2_w2a_acceptance.md`. The operator accepted W2-B
+Revision 4 as a bounded success on 2026-12-21: 38/38 observations, ten
+standalone controls, 296 host commands and 6,926 verified gate evidence hashes.
+See `docs/architecture/maya_r2_w2b_acceptance.md`. W2-C design only is authorized:
+`docs/architecture/maya_r2_w2c_recovery_reconciliation_design.md`. The broader W2
+plan remains `docs/architecture/maya_r2_w2_memory_lifecycle_design.md`.
+The operator approved five W2-C design clarifications; the 94-observation
+matrix is frozen for review: `docs/architecture/maya_r2_w2c_acceptance_matrix.md`.
+No W2-A/W2-B rerun, W2-C implementation or execution until separate approval;
+no automatic retry, repair or W3 advance.
+W2-C through W4 are later gates. No real data,
 build, key, activation or provider call.
 Use the approved R0-R5 plan; do not resume historical Gate A/G0-G7 work.
 One initial implementation plus one evidence-driven correction per architectural

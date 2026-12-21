@@ -1,6 +1,6 @@
 """R2 snapshot-owner foundation; no native or provider transport entry point."""
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import msvcrt
 import os
@@ -10,7 +10,7 @@ import time
 from uuid import uuid4
 
 from ..audit import AuditRecord
-from ..governance import ActionDeniedError, ActionRequest, PolicyAuthorizationGateway, require_authorized
+from ..governance import ActionDeniedError, ActionRequest, GovernanceDecision, PolicyAuthorizationGateway, PolicyRule, require_authorized
 from ..pilot_model_gate import strict_json
 from .r2_business import R2BusinessMemory, MutationResult
 from .r2_host import HostPolicyReview, _decode_rules, _rules
@@ -32,11 +32,20 @@ class Ownership:
             raise ValueError('ownership_not_provisioned')
         self.thread = threading.current_thread()
         self._held = {}
+        self._targets = ()
         self._stores = []
+        self._staging = {}
+        self._inspection_permits = {}
+        self.verified_inspection = False
+        self.inspection_observe = lambda *_:None
+        self.inspection_authorize = lambda *_:None
+        self.inspection_deadline = None
         self.unresolved = False
 
     def key(self, target):
         path = canonical(target)
+        if path.is_relative_to(self.parent / '.r2-inspection'):
+            raise ActionDeniedError('scope_mismatch')
         if not path.is_relative_to(self.parent) or path == self.parent or any(':' in p or p.rstrip(' .')!=p for p in path.parts[1:]):
             raise ActionDeniedError('scope_mismatch')
         return digest(os.path.normcase(str(path)).encode('utf-8'))
@@ -61,13 +70,17 @@ class Ownership:
         self._require_thread()
         if self._held:
             raise ActionDeniedError('collection_busy')
+        targets=tuple(canonical(t) for t in targets)
         keys = sorted({self.key(t) for t in targets} | {'profile-'+digest(profile.encode())})
         try:
             for key in keys:
                 self._lock(key)
+            self._targets=targets
             yield self
         finally:
             try:
+                if self.unresolved:
+                    raise ActionDeniedError('cleanup_unresolved')
                 for store in reversed(self._stores):
                     store.close()
             except Exception:
@@ -80,16 +93,70 @@ class Ownership:
                 msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
                 stream.close()
                 del self._held[key]
+            self._targets=()
 
     def require(self, target):
         self._require_thread()
-        key = self.key(target)
+        target = canonical(target)
+        key = self._inspection_permits.get(target)
+        if key is None:
+            key = self._staging.get(target)
+        if key is None:
+            key = self.key(target)
         if key not in self._held:
             raise ActionDeniedError('lease_required')
         return key
 
+    @contextmanager
+    def staging(self, stage, destination, operation_id):
+        """Authorize only the private stage derived from the held publication target."""
+        stage, destination = canonical(stage), canonical(destination)
+        key = self.require(destination / 'business.sqlite3')
+        if not re.fullmatch('[0-9a-f]{32}', operation_id) or stage != destination.parent / ('.r2-stage-'+operation_id):
+            raise ActionDeniedError('lease_required')
+        path = stage / 'business.sqlite3'
+        if path in self._staging: raise ActionDeniedError('lease_required')
+        self._staging[path] = key
+        try:
+            yield
+        finally:
+            del self._staging[path]
+
+    @contextmanager
+    def auxiliary(self, target, *, read_only=False):
+        if read_only and self.verified_inspection:
+            from .r2_inspection import baseline, copied_store
+            self.inspection_authorize(target)
+            targets=set(self._targets)|{canonical(target)}
+            live={s.path for s in self._stores if s._connection is not None}
+            states=baseline(self,sorted(targets-live,key=str))
+            with copied_store(self,target,states=states,observe=self.inspection_observe) as store:
+                yield store
+            return
+        with self.direct_auxiliary(target,read_only=read_only) as store:
+            yield store
+
+    @contextmanager
+    def direct_auxiliary(self, target, *, read_only=False):
+        self.require(target)
+        store = self.open(target, read_only=read_only)
+        try:
+            yield store
+        finally:
+            try:
+                store.close()
+            except Exception:
+                self.unresolved = True
+                raise
+            else:
+                self._stores.remove(store)
+
     def open(self, target, *, initialize=False, read_only=False):
         self.require(target)
+        if canonical(target) in self._inspection_permits and (initialize or not read_only):
+            raise ActionDeniedError('lease_required')
+        if self.verified_inspection and read_only and canonical(target) not in self._inspection_permits:
+            raise ActionDeniedError('inspection_copy_required')
         store = R2Store.initialize(target, _ownership=self) if initialize else R2Store(target, read_only=read_only, _ownership=self)
         self._stores.append(store)
         return store
@@ -234,10 +301,12 @@ class SnapshotHost:
     """One command, one owner; startup pin is independent of request bytes."""
 
     def __init__(self, config_path, pin, *, state_root, allowed_parent, profile,
-                 console, output, cancelled, audit, documents_root, approved_names, require_supervisor=True):
+                 console, output, cancelled, audit, documents_root, approved_names, require_supervisor=True,
+                 journal_factory=None):
         self.owner = Ownership(state_root,allowed_parent)
         self.profile,self.audit = profile,audit
         self.require_supervisor = require_supervisor
+        self.journal_factory = journal_factory
         self.review = SnapshotPolicyReview(config_path,pin,console=console,output=output,cancelled=cancelled,
                                            profile=profile,state_root=self.owner.root,allowed_parent=self.owner.parent)
         config = self.review._load()
@@ -246,6 +315,11 @@ class SnapshotHost:
         self.collection_id,self.actor = config['collection_id'],config['actor']
         self.documents_root,self.names = documents_root,tuple(approved_names)
         self._used = False
+
+    def _journal(self, target):
+        if self.journal_factory is not None:
+            return self.journal_factory(self.owner, target, profile=self.profile)
+        return AdmissionJournal(self.owner,target,profile=self.profile,require_supervisor=self.require_supervisor)
 
     def _require_config(self):
         config=self.review._load()
@@ -271,17 +345,17 @@ class SnapshotHost:
             raise ActionDeniedError('policy_invalid')
         rules = _decode_rules(raw)
         with self.owner.acquire((self.path,*targets),profile=self.profile):
-            journal = AdmissionJournal(self.owner,self.path,profile=self.profile,require_supervisor=self.require_supervisor)
+            journal = self._journal(self.path)
             journal.require_ready()
             for target in targets:
-                AdmissionJournal(self.owner,target,profile=self.profile).require_ready()
+                self._journal(target).require_ready()
             self._require_config()
             store = self.owner.open(self.path)
             service = self._service(store,rules,version)
             service._snapshot_journal=journal
             service._snapshot_config_pin=self.review.pin
             service._snapshot_check=self._require_config
-            service._snapshot_targets=tuple(AdmissionJournal(self.owner,t,profile=self.profile) for t in targets)
+            service._snapshot_targets=tuple(self._journal(t) for t in targets)
             with service.own(_mode=mode):
                 if mode=='normal' and not service._authorized_collection():
                     raise ActionDeniedError('collection_not_ready')
@@ -297,13 +371,25 @@ class SnapshotHost:
 
     def backup(self, policy_bytes, version, destination):
         destination=canonical(destination)
-        with self.collection(policy_bytes,version,targets=(destination/'business.sqlite3',)) as (service,_):
-            return service.backup(destination,policy_metadata={'version':version})
+        result=None
+        try:
+            with self.collection(policy_bytes,version,targets=(destination/'business.sqlite3',)) as (service,_):
+                result=service.backup(destination,policy_metadata={'version':version})
+        except Exception:
+            if result is None or result.outcome not in ('committed','uncertain'): raise
+            return replace(result,audit_unresolved=True)
+        return result
 
     def restore(self, policy_bytes, version, backup, destination):
         backup,destination=canonical(backup),canonical(destination)
-        with self.collection(policy_bytes,version,targets=(backup/'business.sqlite3',destination/'business.sqlite3')) as (service,_):
-            return service.restore(backup,destination)
+        result=None
+        try:
+            with self.collection(policy_bytes,version,targets=(backup/'business.sqlite3',destination/'business.sqlite3')) as (service,_):
+                result=service.restore(backup,destination)
+        except Exception:
+            if result is None or result.outcome not in ('committed','uncertain'): raise
+            return replace(result,audit_unresolved=True)
+        return result
 
     def retrieve(self, policy_bytes, version, question, *, session, turn, expires):
         with self.collection(policy_bytes,version) as (service,_):
@@ -328,6 +414,8 @@ class SnapshotHost:
                 if self.review.cancelled.is_set():
                     raise ActionDeniedError('cancelled')
                 if time.monotonic()>=expires:
+                    if self.journal_factory is not None:
+                        print('Approval expired. No binding committed. Cleanup in progress.',file=self.review.output,flush=True)
                     raise ActionDeniedError('approval_expired')
                 if self.review._scope(service,collection_id)!=scope:
                     raise ActionDeniedError('scope_changed')
@@ -338,14 +426,25 @@ class SnapshotHost:
             oid = ident.operation_id
             metadata = {'review_sha256':digest(review),'binding_sha256':scope['binding'][6:]}
             def event(kind,outcome):
+                details=dict(metadata)
+                if self.journal_factory is not None:
+                    details.update(journal.commitment())
                 record=AuditRecord('r2.memory.'+kind,outcome,'r2.host_review',self.actor,
-                                   'memory.write',collection_id,'bind_policy','internal',oid,metadata)
+                                   'memory.write',collection_id,'bind_policy','internal',oid,details)
                 self.audit.write(record)
                 return json.loads(record.to_json())
-            intent = event('intent','prepared')
+            try:
+                intent = event('intent','prepared')
+            except OSError as exc:
+                if self.journal_factory is not None: raise ActionDeniedError('audit_pre_effect_failed') from exc
+                raise
             if self.audit.read_operation(oid)!=[intent]:
                 raise OSError('audit_pre_effect_failed')
-            service.store.begin_operation(oid)
+            try:
+                service.store.begin_operation(oid)
+            except Exception as exc:
+                if self.journal_factory is not None: raise ActionDeniedError('pending_failed') from exc
+                raise
             decision = event('decision','allow')
             if self.audit.read_operation(oid)!=[intent,decision] or service.store.pending()!=[(oid,)]:
                 return MutationResult('unchanged',0,oid,True)
@@ -353,14 +452,19 @@ class SnapshotHost:
                 current()
                 service.store.commit_binding(scope['binding'],oid)
             except ActionDeniedError:
+                if self.journal_factory is not None: raise
                 return MutationResult('unchanged',0,oid,True)
             except Exception:
                 return MutationResult('uncertain',0,oid,True)
             try:
                 if service.store.authority()!=scope['binding'] or service.store.pending()!=[(oid,)]:
                     raise ValueError('binding_readback')
+                if self.journal_factory is not None:
+                    journal.effect_readback(service.store,oid)
                 terminal=event('terminal','committed')
-                if self.audit.read_operation(oid)!=[intent,decision,terminal]:
+                records=self.audit.read_operation(oid)
+                if self.journal_factory is not None: records=[e for e in records if e['event_type'].startswith('r2.memory.')]
+                if records!=[intent,decision,terminal]:
                     raise ValueError('binding_audit_readback')
                 receipt=journal.root/(journal.prefix+oid+'-receipt')
                 data=encoded({'operation':oid,**metadata,'outcome':'committed'})
@@ -369,6 +473,8 @@ class SnapshotHost:
                     os.fsync(stream.fileno())
                 if receipt.read_bytes()!=data: raise OSError('receipt_readback')
                 service.store.acknowledge(oid)
+                if self.journal_factory is not None:
+                    journal.acknowledged(service.store,ident)
                 journal.close(ident,audit=self.audit,store=service.store,terminal=terminal)
                 return MutationResult('committed',0,oid)
             except Exception:
@@ -399,7 +505,7 @@ class SnapshotHost:
         return ''
 
 
-def provision_collection(config_path, pin, *, state_root, allowed_parent, audit, require_supervisor=True):
+def provision_collection(config_path, pin, *, state_root, allowed_parent, audit, require_supervisor=True, journal_factory=None):
     """Initialize only a separately authorized target; no bind grant issued."""
     raw=canonical(config_path).read_bytes()
     config=strict_json(raw)
@@ -413,7 +519,8 @@ def provision_collection(config_path, pin, *, state_root, allowed_parent, audit,
     gateway=PolicyAuthorizationGateway(_decode_rules(config['rules']))
     require_authorized(gateway,ActionRequest(config['actor'],'memory.write',str(target),'initialize'))
     with owner.acquire((target,),profile=config['profile']):
-        journal=AdmissionJournal(owner,target,profile=config['profile'],require_supervisor=require_supervisor)
+        journal=(journal_factory(owner,target,profile=config['profile']) if journal_factory else AdmissionJournal(owner,target,profile=config['profile'],require_supervisor=require_supervisor))
+        if journal_factory is not None: journal.require_ready()
         ident=journal.begin(config['actor'],pin)
         record=AuditRecord('r2.memory.intent','prepared','r2.prepared',config['actor'],'memory.write',str(target),'initialize','internal',ident.operation_id)
         audit.write(record)
@@ -429,13 +536,18 @@ def provision_collection(config_path, pin, *, state_root, allowed_parent, audit,
             if stream.write(data)!=len(data): raise OSError('receipt_short_write')
             os.fsync(stream.fileno())
         if receipt_path.read_bytes()!=data: raise OSError('receipt_readback')
-        terminal=AuditRecord('r2.memory.terminal','committed','r2.committed',config['actor'],'memory.write',str(target),'initialize','internal',ident.operation_id,{'receipt_sha256':digest(data)})
+        details={'receipt_sha256':digest(data)}
+        if journal_factory is not None:
+            details.update(journal.commitment())
+        terminal=AuditRecord('r2.memory.terminal','committed','r2.committed',config['actor'],'memory.write',str(target),'initialize','internal',ident.operation_id,details)
         audit.write(terminal)
+        if journal_factory is not None:
+            journal.acknowledged(store,ident,initialization=True)
         journal.close(ident,audit=audit,store=store,terminal=json.loads(terminal.to_json()))
         return receipt
 
 
-def enroll_collection(config_path, pin, receipt_bytes, *, state_root, allowed_parent, audit_records, require_supervisor=True):
+def enroll_collection(config_path, pin, receipt_bytes, *, state_root, allowed_parent, audit_records, require_supervisor=True, journal_factory=None):
     """Independent trusted fixture enrollment; never called by a bind request."""
     raw=canonical(config_path).read_bytes()
     config=strict_json(raw)
@@ -451,7 +563,7 @@ def enroll_collection(config_path, pin, receipt_bytes, *, state_root, allowed_pa
             receipt['destination']!=str(target) or receipt['config_sha256']!=pin or receipt['outcome']!='unbound'):
         raise ActionDeniedError('enrollment_refused')
     with owner.acquire((target,),profile=config['profile']):
-        journal=AdmissionJournal(owner,target,profile=config['profile'],require_supervisor=require_supervisor)
+        journal=(journal_factory(owner,target,profile=config['profile']) if journal_factory else AdmissionJournal(owner,target,profile=config['profile'],require_supervisor=require_supervisor))
         journal.require_ready()
         oid=receipt['operation_id']
         if type(oid) is not str or not re.fullmatch('[0-9a-f]{32}',oid): raise ActionDeniedError('enrollment_refused')
@@ -462,16 +574,84 @@ def enroll_collection(config_path, pin, receipt_bytes, *, state_root, allowed_pa
         if (len(terminals)!=1 or terminals[0].get('metadata',{}).get('receipt_sha256')!=digest(receipt_bytes)
                 or terminals[0].get('operation')!='initialize' or terminals[0].get('actor_id')!=config['actor']):
             raise ActionDeniedError('enrollment_refused')
-        store=owner.open(target,read_only=True)
-        if (store.collection_id()!=receipt['collection_id'] or store.authority()!='unbound' or store.pending()
-                or digest(encoded(store.logical()))!=receipt['logical_sha256']):
-            raise ActionDeniedError('enrollment_refused')
-        from ..governance import PolicyRule
-        grant=PolicyRule('memory.write',store.collection_id(),'bind_policy',config['actor'])
-        enrolled=encoded({'version':1,'actor':config['actor'],'collection_id':store.collection_id(),
-                          'destination':str(target),'rules':_rules(PolicyAuthorizationGateway((grant,))),
-                          'profile':config['profile'],'state_root':str(owner.root),'allowed_parent':str(owner.parent)})
+        with owner.auxiliary(target,read_only=True) as store:
+            if (store.collection_id()!=receipt['collection_id'] or store.authority()!='unbound' or store.pending()
+                    or digest(encoded(store.logical()))!=receipt['logical_sha256']):
+                raise ActionDeniedError('enrollment_refused')
+            from ..governance import PolicyRule
+            grant=PolicyRule('memory.write',store.collection_id(),'bind_policy',config['actor'])
+            enrolled=encoded({'version':1,'actor':config['actor'],'collection_id':store.collection_id(),
+                               'destination':str(target),'rules':_rules(PolicyAuthorizationGateway((grant,))),
+                               'profile':config['profile'],'state_root':str(owner.root),'allowed_parent':str(owner.parent)})
         return enrolled,digest(enrolled)
+
+
+def enroll_restored_collection(config_path, pin, receipt_bytes, *, state_root, allowed_parent, audit_path, owner_observation_path, journal_factory=None):
+    """Independent enrollment of a healthy, already published restore only."""
+    try:
+        raw=canonical(config_path).read_bytes()
+        cfg=strict_json(raw)
+        if digest(raw)!=pin or encoded(cfg)!=raw or set(cfg)!={'operation','actor','profile','state_root','allowed_parent','receipt','audit_sha256','owner_observation_sha256','rules'} or cfg['operation']!='enroll_restore':
+            raise ValueError('config')
+        receipt=cfg['receipt']; expected=encoded(receipt)
+        fields={'schema','operation_id','actor','source_profile','source_path','source_id','config_sha256','policy_sha256','backup_path','backup_manifest_sha256','backup_database_sha256','backup_logical_sha256','restored_path','restored_id','restored_database_sha256','restored_logical_sha256','store_schema','authority','pending','outcome'}
+        if type(receipt) is not dict or set(receipt)!=fields or any(type(receipt[k]) is not str or not re.fullmatch('[0-9a-f]{64}',receipt[k]) for k in fields if k.endswith('_sha256')):
+            raise ValueError('receipt_schema')
+        if receipt_bytes!=expected or receipt['schema']!='maya.r2.restore.receipt.v1' or receipt['outcome']!='committed' or receipt['authority']!='unbound' or receipt['pending']!=[] or receipt['store_schema']!=3 or receipt['actor']!=cfg['actor'] or receipt['source_profile']!=cfg['profile']:
+            raise ValueError('receipt')
+        # This is evidence from the trusted parent which owned the actual child
+        # handle, not an exit/cleanup claim made by the publishing child.
+        observed_raw=canonical(owner_observation_path).read_bytes()
+        observed=strict_json(observed_raw)
+        if (digest(observed_raw)!=cfg['owner_observation_sha256'] or encoded(observed)!=observed_raw or
+                set(observed)!={'operation_id','receipt_sha256','audit_sha256','source_path','backup_path','restored_path','profile','pid','exit','forced','handle_closed','capture_closed','cleanup_verified','exit_observed','closed_at','audit_unresolved'} or
+                observed['operation_id']!=receipt['operation_id'] or observed['receipt_sha256']!=digest(expected) or observed['audit_sha256']!=cfg['audit_sha256'] or
+                any(observed[k]!=receipt[k] for k in ('source_path','backup_path','restored_path')) or observed['profile']!=cfg['profile'] or
+                type(observed['pid']) is not int or observed['pid']<=0 or observed['exit']!=0 or observed['forced'] is not False or
+                observed['handle_closed'] is not True or observed['capture_closed'] is not True or observed['cleanup_verified'] is not True or observed['audit_unresolved'] is not False or
+                not 0<observed['exit_observed']<=observed['closed_at']):
+            raise ValueError('owner_observation')
+        source=canonical(receipt['source_path']); backup=canonical(receipt['backup_path']); target=canonical(receipt['restored_path'])
+        owner=Ownership(state_root,allowed_parent)
+        if cfg['state_root']!=str(owner.root) or cfg['allowed_parent']!=str(owner.parent) or target.name!='business.sqlite3' or len({source,backup/'business.sqlite3',target})!=3:
+            raise ValueError('scope')
+        oid=receipt['operation_id']
+        if not re.fullmatch('[0-9a-f]{32}',oid) or not re.fullmatch('[0-9a-f]{32}',receipt['restored_id']) or receipt['restored_id']==receipt['source_id']:
+            raise ValueError('identity')
+        exact=('memory.write',str(target),'enroll_restore',cfg['actor'],GovernanceDecision.ALLOW)
+        rules=_decode_rules(cfg['rules'])
+        if len(rules)!=1 or (rules[0].capability,rules[0].target,rules[0].operation,rules[0].actor_id,rules[0].decision)!=exact:
+            raise ValueError('grant')
+        require_authorized(PolicyAuthorizationGateway(rules),ActionRequest(cfg['actor'],'memory.write',str(target),'enroll_restore'))
+        audit_raw=canonical(audit_path).read_bytes()
+        if digest(audit_raw)!=cfg['audit_sha256']: raise ValueError('audit_pin')
+        events=[strict_json(line) for line in audit_raw.splitlines()]
+        events=[e for e in events if e.get('idempotency_key')==oid and
+                (journal_factory is None or e['event_type'].startswith('r2.memory.'))]
+        if len(events)!=2 or [e['event_type'] for e in events]!=['r2.memory.intent','r2.memory.terminal'] or [e['decision'] for e in events]!=['prepared','committed'] or any(e['actor_id']!=cfg['actor'] or e['operation']!='restore' or e['target']!='collection' for e in events) or events[-1]['metadata'].get('receipt_sha256')!=digest(expected):
+            raise ValueError('audit')
+        terminal_hash=digest(encoded(events[-1]))
+        with owner.acquire((source,backup/'business.sqlite3',target),profile=cfg['profile']):
+            for path in (source,backup/'business.sqlite3',target):
+                journal=(journal_factory(owner,path,profile=cfg['profile']) if journal_factory else AdmissionJournal(owner,path,profile=cfg['profile'],require_supervisor=False))
+                journal.require_ready()
+                phases=journal._records().get(oid,{})
+                identity={'profile':cfg['profile'],'target_key':journal.key,'operation_id':oid,'actor':cfg['actor'],'config_sha256':receipt['config_sha256']}
+                if set(phases)!={'started','closed'} or any(p['identity']!=identity for p in phases.values()) or phases['closed']['terminal_sha256']!=terminal_hash:
+                    raise ValueError('journal')
+            journal=(journal_factory(owner,source,profile=cfg['profile']) if journal_factory else AdmissionJournal(owner,source,profile=cfg['profile'],require_supervisor=False))
+            retained=canonical(journal.root/(journal.prefix+oid+'-restore-receipt'))
+            if retained.read_bytes()!=expected: raise ValueError('receipt_readback')
+            if {p.name for p in backup.iterdir()}!={'manifest.json','business.sqlite3'} or digest((backup/'manifest.json').read_bytes())!=receipt['backup_manifest_sha256'] or digest((backup/'business.sqlite3').read_bytes())!=receipt['backup_database_sha256'] or digest(target.read_bytes())!=receipt['restored_database_sha256']:
+                raise ValueError('physical_readback')
+            with owner.auxiliary(target,read_only=True) as store:
+                if store.collection_id()!=receipt['restored_id'] or store.authority()!='unbound' or store.pending() or store.integrity_check()!='ok' or digest(json.dumps(store.logical(),sort_keys=True).encode())!=receipt['restored_logical_sha256'] or receipt['restored_logical_sha256']!=receipt['backup_logical_sha256']:
+                    raise ValueError('logical_readback')
+            grant=PolicyRule('memory.write',receipt['restored_id'],'bind_policy',cfg['actor'])
+            enrolled=encoded({'version':1,'actor':cfg['actor'],'collection_id':receipt['restored_id'],'destination':str(target),'rules':_rules(PolicyAuthorizationGateway((grant,))),'profile':cfg['profile'],'state_root':str(owner.root),'allowed_parent':str(owner.parent)})
+            return enrolled,digest(enrolled)
+    except (OSError,ValueError,KeyError,TypeError) as exc:
+        raise ActionDeniedError('enrollment_refused') from exc
 
 
 class EffectCommitment:

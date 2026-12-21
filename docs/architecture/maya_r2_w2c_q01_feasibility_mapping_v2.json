@@ -1,0 +1,31 @@
+{
+  "schema": "maya.r2.w2c.q01-feasibility.mapping.v2",
+  "status": "source review only; no execution approval",
+  "id": "R3-Q01-FEASIBILITY-2",
+  "parent_freeze_sha256": "59da3daaaaecc5bc5ad08f883ec15a898d3a54c0bad96446b5733eb8f6d153b5",
+  "output": ".codex-build/r2-w2c-q01-feasibility-2",
+  "deadline_seconds": 90,
+  "control": {
+    "id": "R3-Q01",
+    "stimulus": "clean",
+    "reason": null,
+    "opens": 1,
+    "closes": 1,
+    "assertions": ["original_file_access_trace", "command_deadline", "independent_copy_cleanup", "verified_access_boundary"]
+  },
+  "authority": {
+    "actor": "synthetic-operator",
+    "profile": "q01-feasibility-fixture",
+    "target_relative": "R3-Q01/collections/a.sqlite3",
+    "capability": "memory.read",
+    "operation": "reconcile",
+    "decision": "allow",
+    "reason_code": "governance.policy_rule"
+  },
+  "fixture": {"schema": 3, "journal_mode": "wal", "authority": "unbound", "sources": [], "records": [], "fts": [], "pending": []},
+  "observer": {"profile": "q01-independent-observer", "scope": "same synthetic target physical inventory and lock only", "sqlite_opens": 0},
+  "phases": ["P1", "P2", "P3", "P4", "P5", "P6", "P7"],
+  "fault_injection": false,
+  "retry": false,
+  "full_gate_credit": false
+}

@@ -1,10 +1,13 @@
 # R2 W2: Local memory lifecycle and authority hardening
 
-**Status:** design proposed for review after accepted W1. The operator approved
-three W2-A clarifications and requested the [detailed W2-A design freeze](maya_r2_w2a_acceptance_matrix.md).
-No implementation,
-execution, real data, package build, key setup, activation or provider calls
-authorized. W1 evidence is frozen and preserved. Product remains trusted-runtime
+**Status:** W2-A accepted as a bounded 48/48 success; see the
+[acceptance record](maya_r2_w2a_acceptance.md). W2-B Revision 4 accepted as a
+bounded 38/38 success with ten standalone controls; see the
+[W2-B acceptance record](maya_r2_w2b_acceptance.md). W2-C design only is authorized:
+[interrupted operations, recovery and reconciliation](maya_r2_w2c_recovery_reconciliation_design.md).
+No W2-A/W2-B rerun, W2-C implementation or execution, real data, package build,
+key setup, activation or provider calls authorized. W1, W2-A and W2-B evidence are
+frozen and preserved. Product remains trusted-runtime
 Maya Standard, not AppContainer, same-user isolation or tamper-proof audit.
 
 ## 1. Outcome and boundaries
@@ -64,8 +67,10 @@ from backup content and bind the new grant to the exact restored target.
 
 This maps 84 complete original entries to W2 (37+17+30); S13.05 is split,
 not counted as a passed original entry until W3 native restored turn passes.
-The original 187-entry matrix remains historical obligations; no count is
-yet accepted by W2. Before each batch implementation, freeze the exact
+The original 187-entry matrix remains historical obligations; W2-A and W2-B
+now qualify 54 complete original entries, plus the host-only portion of
+S13.05. Before each remaining batch
+implementation, freeze the exact
 executable mapping and expected branch-specific reason/effect/fixture hashes,
 then review it separately. Preserve all accepted earlier results. Run only
 the approved batch once, in order, stop first missing/failed observation.
@@ -78,8 +83,8 @@ The detailed frozen matrix has 37 original and six added logical controls,
 expanded to 48 observations. Restored-unbound authority is tested using a
 verified isolated fixture, not early restore implementation. Exact independent
 actor/target/collection checks precede content access. The detailed matrix
-governs variant order and evidence; implementation mapping remains separately
-reviewed and no execution is authorized.
+governs variant order and evidence; the one executed mapping is accepted
+and preserved. No further W2-A execution is authorized.
 
 S01-S03 retain all original configuration, schema, scope, grant and approval
 requirements. Replace console-specific stimuli with equivalent file-decision
@@ -136,6 +141,10 @@ isolated state, not an already failed collection. B07/B08 variants and
 multichunk corpus sizes must be frozen in the detailed executable matrix.
 
 ### W2-C: durable operation facts and recovery
+
+The detailed [W2-C revision 2 design](maya_r2_w2c_recovery_reconciliation_design.md)
+includes the five approved clarifications. The [94-observation matrix](maya_r2_w2c_acceptance_matrix.md)
+is frozen for review, not approval of code or execution.
 
 Retain S05.01-.30 exactly by effect and named fault boundary. Reuse existing
 started/closed records and SQLite pending row; no separate parallel journal.

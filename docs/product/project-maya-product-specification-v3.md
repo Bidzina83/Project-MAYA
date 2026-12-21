@@ -310,10 +310,18 @@ consumption. All governance and deadlines remain unchanged, all seven failed
 runs preserved. See the [approval-file runbook](../architecture/maya_r2_w1_approval_file_runbook.md).
 The operator accepted all 12 W1 observations from the third approval-file
 trial as bounded integration success. See [W1 acceptance](../architecture/maya_r2_w1_acceptance.md).
-Preserve all nine failed W1 runs and paid R1 history. W2 design only:
-[local memory lifecycle and authority](../architecture/maya_r2_w2_memory_lifecycle_design.md).
-Implementation and execution require separate approval; no automatic retry
-or W3 advance. W2-W4 are later gates.
+Preserve all nine failed W1 runs and paid R1 history. The operator accepted
+W2-A as a bounded success: 48/48 observations, 57 host commands and 1,791
+verified evidence hashes. See [W2-A acceptance](../architecture/maya_r2_w2a_acceptance.md).
+The operator accepted W2-B Revision 4 on 2026-12-21 as a bounded success:
+38/38 observations, ten standalone controls, 296 host commands and 6,926
+verified gate evidence hashes. See [W2-B acceptance](../architecture/maya_r2_w2b_acceptance.md).
+W2-C design only is authorized: [interrupted operations, recovery and reconciliation](../architecture/maya_r2_w2c_recovery_reconciliation_design.md).
+The operator approved five W2-C design clarifications; the
+[94-observation matrix](../architecture/maya_r2_w2c_acceptance_matrix.md) is frozen for review.
+The broader [W2 plan](../architecture/maya_r2_w2_memory_lifecycle_design.md) remains in force.
+No W2-A/W2-B rerun, W2-C implementation or execution until separate approval;
+no automatic retry, repair or W3 advance. W2-C through W4 remain later gates.
 The existing trusted-runtime limitations, product scope and release
 gates are unchanged.
 Production activation remains blocked. No data ingestion or real inference is authorized.

@@ -1,5 +1,5 @@
 """Governed, offline R2 document lifecycle over the canonical SQLite store."""
-from contextlib import contextmanager, closing
+from contextlib import contextmanager, closing, nullcontext
 from dataclasses import dataclass
 import json
 import msvcrt
@@ -42,7 +42,10 @@ def source_name(name):
 def prepared(name, raw, revision):
     if not 0<len(raw)<=65536:
         raise ValueError('document_size')
-    text=raw.decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n')
+    try:
+        text=raw.decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n')
+    except UnicodeDecodeError as exc:
+        raise ValueError('invalid_utf8') from exc
     if not text.strip() or '\x00' in text:
         raise ValueError('invalid_document')
     sid=digest(name.encode()); sha=digest(text.encode())
@@ -126,6 +129,11 @@ class R2BusinessMemory:
 
     @contextmanager
     def own(self, *, _mode='normal', _close_store=False):
+        if self.store._ownership is not None:
+            self.store._ownership.require(self.store.path)
+            lease=self.store._lease
+            if lease is not None and lease!=(self,threading.current_thread(),_mode):
+                raise ActionDeniedError('lease_required')
         if self._owned:
             if (self.store._ownership is not None and self._owned==threading.get_ident()
                     and self.store._lease==(self,threading.current_thread(),_mode)):
@@ -197,9 +205,12 @@ class R2BusinessMemory:
             raise ValueError('source_changed_or_size')
         return raw
 
-    def _event(self, kind, operation, target, oid, outcome):
+    def _event(self, kind, operation, target, oid, outcome, metadata=None):
+        journal=getattr(self,'_snapshot_journal',None)
+        if oid and hasattr(journal,'commitment'):
+            metadata={**(metadata or {}),**journal.commitment()}
         record=AuditRecord('r2.memory.'+kind,outcome,'r2.'+outcome,self.actor,
-            'memory.write',target,operation,'internal',idempotency_key=oid)
+            'memory.write',target,operation,'internal',idempotency_key=oid,metadata=metadata or {})
         self.audit.write(record)
         return json.loads(record.to_json())
 
@@ -223,10 +234,14 @@ class R2BusinessMemory:
     def _finish_mutation(self, oid, ident, terminal):
         if ident:
             events=self.audit.read_operation(oid)
+            if hasattr(self._snapshot_journal,'commitment'):
+                events=[e for e in events if e['event_type'].startswith('r2.memory.')]
             if len(events)!=2 or events[-1]!=terminal or events[0]['event_type']!='r2.memory.intent':
                 raise OSError('audit_terminal_readback_failed')
         self.store.acknowledge(oid)
         if ident:
+            if hasattr(self._snapshot_journal,'acknowledged'):
+                self._snapshot_journal.acknowledged(self.store,ident)
             self._snapshot_journal.close(ident,audit=self.audit,store=self.store,terminal=terminal)
             for journal,target_ident in self._snapshot_target_identities:
                 journal.close(target_ident,audit=self.audit,store=self.store,terminal=terminal)
@@ -280,6 +295,8 @@ class R2BusinessMemory:
             try:
                 if self.store.source(sid)!=source:
                     raise ValueError('commit_readback_failed')
+                if ident and hasattr(self._snapshot_journal,'effect_readback'):
+                    self._snapshot_journal.effect_readback(self.store,oid)
                 terminal=self._event('terminal',operation,sid,oid,'committed')
                 result=MutationResult('committed',revision,oid)
                 if publish is not None:
@@ -388,21 +405,40 @@ class R2BusinessMemory:
             return {'status':'ready','records':len(logical['records']),
                     'logical_sha256':digest(json.dumps(logical,sort_keys=True).encode())}
 
-    def _publication(self, operation, destination, prepare, *, publish=None):
+    def _auxiliary(self, target, *, read_only=False):
+        owner=self.store._ownership
+        return owner.auxiliary(target,read_only=read_only) if owner else closing(R2Store(target,read_only=read_only))
+
+    def _publication(self, operation, destination, prepare, *, publish=None, restored=None):
         if self.store._ownership is not None:
             self.store._ownership.require(destination/'business.sqlite3')
         oid,ident=self._begin_mutation(operation,'collection')
         stage=destination.parent / ('.r2-stage-'+oid)
         committed=False
         try:
-            stage.mkdir(); prepare(stage)
+            stage.mkdir()
+            owner=self.store._ownership
+            with owner.staging(stage,destination,oid) if owner else nullcontext():
+                prepare(stage)
             if destination.exists():
                 raise ValueError('publication_destination_exists')
             if ident:
                 self._snapshot_check()
             stage.rename(destination)
             committed=True
-            terminal=self._event('terminal',operation,'collection',oid,'committed')
+            metadata={}
+            if restored is not None and ident:
+                receipt=restored(oid,destination)
+                data=json.dumps(receipt,sort_keys=True,separators=(',', ':'),ensure_ascii=True).encode()
+                path=self._snapshot_journal.root/(self._snapshot_journal.prefix+oid+'-restore-receipt')
+                with path.open('xb',buffering=0) as stream:
+                    if stream.write(data)!=len(data): raise OSError('receipt_short_write')
+                    os.fsync(stream.fileno())
+                if path.read_bytes()!=data: raise OSError('receipt_readback')
+                metadata={'receipt_sha256':digest(data)}
+            if ident and hasattr(self._snapshot_journal,'effect_readback'):
+                self._snapshot_journal.effect_readback(self.store,oid)
+            terminal=self._event('terminal',operation,'collection',oid,'committed',metadata)
             result=PublicationResult('committed',destination,oid)
             if publish is not None:
                 publish(result)
@@ -437,7 +473,7 @@ class R2BusinessMemory:
             expected=self._verify_collection()
             def prepare(stage):
                 target=stage/'business.sqlite3'; self.store.snapshot(target)
-                with closing(R2Store(target,read_only=True)) as check:
+                with self._auxiliary(target,read_only=True) as check:
                     if check.logical()!=expected or check.integrity_check()!='ok' or check.pending() or check.authority()!='unbound':
                         raise ValueError('backup_readback')
                 meta={'schema':'maya.r2.backup.v1','policy':dict(policy_metadata),'database_sha256':digest(target.read_bytes()),
@@ -462,10 +498,14 @@ class R2BusinessMemory:
             if {p.name for p in backup.iterdir()}!={'business.sqlite3','manifest.json'}:
                 raise ValueError('backup_invalid')
             source=canonical(backup/'business.sqlite3'); manifest=_strict_manifest(backup/'manifest.json')
+            if self.store._ownership is not None and self.store._ownership.verified_inspection:
+                self.store._ownership.inspection_authorize(source)
             if manifest['schema']!='maya.r2.backup.v1' or digest(source.read_bytes())!=manifest['database_sha256']:
                 raise ValueError('backup_invalid')
-            with closing(R2Store(source,read_only=True)) as check:
+            manifest_hash=digest((backup/'manifest.json').read_bytes())
+            with self._auxiliary(source,read_only=True) as check:
                 expected=check.logical()
+                backup_id=check.collection_id()
                 if check.pending() or check.authority()!='unbound' or check.integrity_check()!='ok' or digest(json.dumps(expected,sort_keys=True).encode())!=manifest['logical_sha256']:
                     raise ValueError('backup_invalid')
                 # Revalidate all provenance against the backup, not the live store.
@@ -476,9 +516,23 @@ class R2BusinessMemory:
                 target=stage/'business.sqlite3'; shutil.copyfile(source,target)
                 if digest(target.read_bytes())!=manifest['database_sha256']:
                     raise ValueError('restore_readback')
-                with closing(R2Store(target)) as restored:
+                with self._auxiliary(target) as restored:
                     restored._renew_restored_identity()
-                with closing(R2Store(target,read_only=True)) as check:
+                with self._auxiliary(target,read_only=True) as check:
                     if check.logical()!=expected or check.integrity_check()!='ok' or check.authority()!='unbound':
                         raise ValueError('restore_readback')
-            return self._publication('restore',destination,prepare,publish=publish)
+            def receipt(oid, target):
+                db=target/'business.sqlite3'
+                with self._auxiliary(db,read_only=True) as check:
+                    new_id=check.collection_id()
+                    if new_id in (backup_id,self.store.collection_id()) or check.logical()!=expected or check.pending() or check.authority()!='unbound' or check.integrity_check()!='ok':
+                        raise ValueError('restore_readback')
+                if digest(source.read_bytes())!=manifest['database_sha256'] or digest((backup/'manifest.json').read_bytes())!=manifest_hash:
+                    raise ValueError('backup_changed')
+                return {'schema':'maya.r2.restore.receipt.v1','operation_id':oid,'actor':self.actor,
+                    'source_profile':self._snapshot_journal.profile,'source_path':str(self.store.path),'source_id':self.store.collection_id(),
+                    'config_sha256':self._snapshot_config_pin,'policy_sha256':digest(json.dumps([{**vars(r),'decision':r.decision.value} for r in self.governed._gateway._rules],sort_keys=True,separators=(',', ':'),ensure_ascii=True).encode()),
+                    'backup_path':str(backup),'backup_manifest_sha256':manifest_hash,'backup_database_sha256':manifest['database_sha256'],'backup_logical_sha256':manifest['logical_sha256'],
+                    'restored_path':str(db),'restored_id':new_id,'restored_database_sha256':digest(db.read_bytes()),'restored_logical_sha256':manifest['logical_sha256'],
+                    'store_schema':3,'authority':'unbound','pending':[],'outcome':'committed'}
+            return self._publication('restore',destination,prepare,publish=publish,restored=receipt)

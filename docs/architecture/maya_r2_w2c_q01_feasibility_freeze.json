@@ -1,0 +1,12 @@
+{
+  "schema": "maya.r2.w2c.q01-feasibility.freeze.v1",
+  "status": "source review only; no execution approval",
+  "observation_count": 1,
+  "parent_freeze_sha256": "59da3daaaaecc5bc5ad08f883ec15a898d3a54c0bad96446b5733eb8f6d153b5",
+  "files": {
+    "scripts/check_r2_w2c_q01_feasibility.py": "c2fa90d46fb7d1f6de5f6bdc70fe80c0b0c6cac4fa760f1d9672dc56cf561bbd",
+    "docs/architecture/maya_r2_w2c_q01_copy_feasibility_contract.md": "c04baaf5d540858554a014b5aa157091cce457266b5a6b7ae19f95e0590e0a28",
+    "docs/architecture/maya_r2_w2c_q01_feasibility_mapping.json": "16d1b27bb55ddc1cab8fac375bda81de5d01c33618c3e5833aacb84870f928ff",
+    "docs/architecture/maya_r2_w2c_q01_feasibility_source_review.md": "15e1f69a4fc2f5743b3ac0dcfa7a1b1b02d752ac005292b992666b5ff47a3a82"
+  }
+}

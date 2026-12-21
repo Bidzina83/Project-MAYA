@@ -1,0 +1,15 @@
+{
+  "schema": "maya.r2.w2c.q01-feasibility.freeze.v2",
+  "status": "source review only; no execution approval",
+  "observation_count": 1,
+  "parent_freeze_sha256": "59da3daaaaecc5bc5ad08f883ec15a898d3a54c0bad96446b5733eb8f6d153b5",
+  "previous_q01_freeze_sha256": "a83fffbc9fe7253a3da51acddd33a1f1b422f0e8822d11bb80d882c827963acc",
+  "files": {
+    "scripts/check_r2_w2c_q01_feasibility_v2.py": "ad5a2b0d2ba10d4ae57d4aa091e1450358a10cb218b7384ab8ee94f6ee82dc41",
+    "scripts/r2_w2c_q01_history_v2.py": "0a78b5f5d00bf9ffe1b85b62442303810c338baaef7f4101cc8df90e40ab275e",
+    "docs/architecture/maya_r2_w2c_q01_feasibility_mapping_v2.json": "fbce5c932e82685e8be4cee03adddd974c77aa71f8c2aee672854fc20adfac15",
+    "docs/architecture/maya_r2_w2c_q01_feasibility_v2_source_review.md": "91ea1039a5e57a7225e97421a8ecf8debddcf7357edf0b0e6a22bc7292562255",
+    "docs/architecture/maya_r2_w2c_q01_copy_feasibility_contract.md": "c04baaf5d540858554a014b5aa157091cce457266b5a6b7ae19f95e0590e0a28",
+    "docs/architecture/maya_r2_w2c_q01_feasibility_stop.md": "41ac66a417bc88b0990e85ac5a6e4e4247d60f6c76ef0faf8586f2445ee49f38"
+  }
+}

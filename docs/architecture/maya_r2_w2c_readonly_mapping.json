@@ -1,0 +1,10 @@
+{
+  "schema": "maya.r2.w2c.readonly-mapping.v2",
+  "status": "source review only; no execution approval",
+  "controls": [
+    {"id": "Q01", "sidecar": null, "opens": 1, "closes": 1},
+    {"id": "Q02", "sidecar": "wal", "opens": 0, "closes": 0},
+    {"id": "Q03", "sidecar": "shm", "opens": 0, "closes": 0},
+    {"id": "Q04", "sidecar": "journal", "opens": 0, "closes": 0}
+  ]
+}

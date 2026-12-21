@@ -104,6 +104,10 @@ class R2Store(LocalSQLiteVectorRetriever):
         db = sqlite3.connect(self._path.as_uri() + "?mode=" + mode, uri=True, timeout=2,
                              check_same_thread=self._ownership is not None)
         try:
+            if self._read_only and self._ownership is not None and self._ownership.verified_inspection:
+                db.execute('PRAGMA query_only=ON')
+                if db.execute('PRAGMA query_only').fetchone() != (1,):
+                    raise ValueError('inspection_readback')
             if db.execute("SELECT value FROM memory_metadata WHERE key='schema_version'").fetchone() != ('3',):
                 raise ValueError("wrong_r2_schema")
             for table in ('r2_sources', 'r2_pending', 'memory_records', 'memory_records_fts'):
@@ -118,7 +122,10 @@ class R2Store(LocalSQLiteVectorRetriever):
             db.execute('PRAGMA busy_timeout=2000')
             db.execute('PRAGMA query_only=ON' if self._read_only else 'PRAGMA synchronous=FULL')
         except Exception:
-            db.close()
+            try: db.close()
+            except Exception:
+                if self._ownership is not None: self._ownership.unresolved=True
+                raise
             raise
         self._connection = db
 
@@ -218,6 +225,9 @@ class R2Store(LocalSQLiteVectorRetriever):
 
     def snapshot(self, destination):
         destination=canonical(destination)
+        if self._ownership is not None:
+            self._ownership.require(self.path)
+            self._ownership.require(destination)
         with destination.open('xb'):
             pass
         with closing(sqlite3.connect(destination)) as target:
