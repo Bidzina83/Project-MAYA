@@ -85,6 +85,45 @@ install system dependencies. Retain source/wheel/package hashes, SBOM and notice
 Maya-owned code is proprietary, copyright Bidzina Tsereteli; third-party terms
 remain separate. No customer terms or commercial clearance are implied.
 
+## Engineering Effort And Review Discipline
+
+The operator approved these five operating rules to prevent repeated diagnostic
+and source-correction loops. Apply them across sessions and across product code,
+test infrastructure, integration, packaging and evidence review.
+
+1. **Reuse first.** Before designing a new mechanism, identify previously
+   qualified implementations and determine whether they meet the complete
+   requirement. Prefer their direct reuse. Explain a concrete incompatibility
+   before replacing one; preserve its accepted evidence.
+2. **Consolidated review.** Before declaring an implementation ready for review
+   or execution, trace the complete affected workflow against the frozen
+   acceptance criteria: startup, inputs and authority, effects, denial/expiry,
+   error and cancellation paths, resource ownership and cleanup, reporting and
+   evidence integrity. Review the operator-facing procedure too. Resolve
+   foreseeable blocking gaps in the authorized implementation batch rather than
+   discovering them one at a time in successive review cycles. Do not execute a
+   gate without its separate approval.
+3. **Severity classification.** Distinguish product blockers (required product
+   behavior or governance cannot hold), qualification blockers (required evidence
+   cannot be established or trusted), and non-blocking engineering improvements.
+   Explain the specific consequence of each finding. A finding alone does not
+   justify another correction cycle. Retain residual risks explicitly and seek
+   a bounded decision where appropriate; never waive governance, falsify evidence
+   or call an incomplete gate passed.
+4. **Complexity control.** Keep the functional architecture and accepted criteria
+   stable unless the operator approves a deliberate scope change. Justify each
+   additional mechanism by the requirement it satisfies and its cost, including
+   test complexity and operator interaction. Prefer the simplest sufficient
+   evidence path. Do not add mechanisms merely to make the harness more elaborate
+   or require repeated manual work where retained evidence is sufficient.
+5. **Stop rule.** Apply the existing initial-implementation plus one
+   evidence-driven-correction limit to source-review cycles as well as execution
+   failures for the same obstacle. After that limit, call out the loop, preserve
+   accepted and failed evidence, classify the remaining findings and recommend
+   a deliberate feasibility/scope decision before any further work. Do not reset
+   the limit by renaming the runner, revision or symptom, or automatically rerun
+   accepted observations. No implicit permission for another correction or rerun.
+
 ## Deferred Capabilities
 
 Maya Standard is the first target; Maya Enterprise and all stronger isolation,

@@ -151,7 +151,9 @@ class CaseRun:
                 if job['mode'] and not submitted and (root/'challenge.json').exists():
                     _,c,cr=approval.current(root/'challenge.json',OUT); review=dict(c['review']); review.pop('policy_sha256'); assert encoded(review) in raw.splitlines()
                     approval.display_receipt(root,c,cr,time.monotonic()); submitted=True; limit=min(limit,c['opened']+45)
-                    if job['mode']=='human': print(f"& '{sys.executable}' -B '{ROOT/'scripts/r2_w2c_submit.py'}' --challenge '{root/'challenge.json'}' --decision '{c['nonce']}'",flush=True)
+                    if job['mode']=='human':
+                        from r2_w2c_window_b_scope import submission_command
+                        print(submission_command(root/'challenge.json',c['nonce']),flush=True)
                     else: approval.submit(root/'challenge.json',c['nonce'],run_root=OUT)
                 if c and job['fault']=='expire_before_marker' and time.monotonic()>=c['opened']+34 and note is None: missed=True; raise TimeoutError('expiry_notification')
                 if force and (root/'barrier.json').is_file():

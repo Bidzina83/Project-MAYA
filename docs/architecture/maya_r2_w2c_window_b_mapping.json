@@ -1,0 +1,12 @@
+{
+  "schema": "maya.r2.w2c.window-b-mapping.v1",
+  "entry": "scripts/check_r2_w2c_window_b.py",
+  "controls": [
+    {"id":"BQ01","function":"help_control","expected":"help_exit_0_exact_module_origin"},
+    {"id":"BQ02","function":"positive","expected":"human_fresh_approval_consumed_once"},
+    {"id":"BQ03","function":"replay","expected":"review_unavailable_no_change"},
+    {"id":"BQ04","function":"denial","expected":"explicit_denial_no_approval"},
+    {"id":"BQ05","function":"expiry","expected":"expired_then_stale_refusal"},
+    {"id":"BQ06","function":"negative","expected":"qualification_scope_and_source_binding_refusals"}
+  ]
+}

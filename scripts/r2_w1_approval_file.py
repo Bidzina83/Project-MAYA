@@ -16,7 +16,7 @@ LIMIT=65536
 INTERACTIVE={'W03','W04-stale','W04','W06','W07','W08','W09','W11'}
 W2A_OUT=ROOT/'.codex-build/r2-w2a-authority-1'
 W2B_OUT=ROOT/'.codex-build/r2-w2b-lifecycle-1'
-W2C_OUT=ROOT/'.codex-build/r2-w2c-gate-continuation-1'
+W2C_OUT=ROOT/'.codex-build/r2-w2c-gate-continuation-2'
 
 
 def encoded(value):
