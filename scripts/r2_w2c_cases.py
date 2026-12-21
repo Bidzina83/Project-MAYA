@@ -57,6 +57,7 @@ for row in CASES:
     row['assertions']+=['verified_copy_reference_readback','closed_original_preservation','inspection_residue_admission']
     row['assertions']+=['inspection_access_boundary','command_deadline_binding','independent_copy_io_evidence']
     row['assertions']+=['typed_file_event_validation','timely_independent_eligibility_receipt']
+    if row['id']=='C05e': row['assertions']+=['existing_observation_missing_eligibility_restart_refusal']
     if row['id'] in ('C03f','C03g'): row['assertions']+=['existing_final_exact_readback_no_republication']
     if row['check'] in ('blocked','plausible_close','refuse','forced'):
         row['assertions']+=['normal_restart_refusal','unchanged_failure_evidence']

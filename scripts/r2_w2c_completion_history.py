@@ -16,6 +16,12 @@ def verify_prior():
     archive=BUILD/'r2-w2c-before-completion-correction'
     parent=pinned_json(archive/'docs/architecture/maya_r2_w2c_source_freeze_v3_corrected.json','59da3daaaaecc5bc5ad08f883ec15a898d3a54c0bad96446b5733eb8f6d153b5')
     verify_inventory(archive,parent['files'],count=113)
+    archive=BUILD/'r2-w2c-completion-before-correction'
+    parent=pinned_json(archive/'docs/architecture/maya_r2_w2c_completion_source_freeze.json','273ca4ff410b35ba41d13c5f688b5ae8f2f884e2546fcac1f9e530c45a7e16ae')
+    verify_inventory(archive,parent['files'],count=130)
+    archive=BUILD/'r2-w2c-completion-v2-before-continuation'
+    parent=pinned_json(archive/'docs/architecture/maya_r2_w2c_completion_source_freeze_v2.json','2ba4e9afcf198dd08e9493fe10de3c210ea3c7bb023c77c5c1f4ab45f290a5bc')
+    verify_inventory(archive,parent['files'],count=135)
     v2=pinned_json(DOC/'maya_r2_w2c_q01_feasibility_freeze_v2.json','dde17d8031d075da685320bd01c8def129bc3fcd3aaf1d16f6dda7e4591f39a6')
     verify_inventory(ROOT,v2['files'],count=6)
     assert sha(DOC/'maya_r2_w2c_q01_feasibility_approval_v2.json')=='bd62d3faceefb26f53f2edfc3c376963376b8a27631ceaf640f068d8222db515'

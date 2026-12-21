@@ -30,11 +30,10 @@ def execute(root,pin,run_root=None):
     if run_root is not None:
         requested=Path(run_root)
         if requested!=OUT:
-            from check_r2_w2c_readonly import OUT as QUAL, APPROVAL, FREEZE
-            if requested!=QUAL/'R3-Q08'/'admission' or not APPROVAL.is_file() or read(APPROVAL)!={'approved':True,'source_freeze_sha256':digest(FREEZE.read_bytes())}:
+            from check_r2_w2c_readonly import OUT as QUAL, APPROVAL, authorized_freeze
+            if requested!=QUAL/'R3-Q08'/'admission' or not APPROVAL.is_file():
                 raise ActionDeniedError('qualification_scope')
-            if not all(digest((ROOT/p).read_bytes())==h for p,h in read(FREEZE)['files'].items()):
-                raise ActionDeniedError('qualification_source_binding')
+            authorized_freeze()
             OUT=requested
     root=Path(root); authority=CommandAuthority(OUT,root/'startup-authority.json',pin)
     spec,req=authority.load(); f=spec['fixture']; action=req['action']; fault=req.get('fault')

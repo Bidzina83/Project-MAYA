@@ -18,7 +18,7 @@ from project_maya.governance import ActionDeniedError
 from project_maya.pilot_model_gate import DurablePilotAudit
 from r2_w1_manual_input import release_process_handle
 
-DOC=ROOT/'docs/architecture'; FREEZE=DOC/'maya_r2_w2c_completion_source_freeze.json'; APPROVAL=DOC/'maya_r2_w2c_remaining_approval.json'; OUT=ROOT/'.codex-build/r2-w2c-remaining-1'
+DOC=ROOT/'docs/architecture'; FREEZE=DOC/'maya_r2_w2c_continuation_source_freeze.json'; APPROVAL=DOC/'maya_r2_w2c_continuation_approval.json'; OUT=ROOT/'.codex-build/r2-w2c-continuation-1'
 PY=ROOT/'.codex-build/maya-r1-l6-default-off-1-checks/extracted/Maya-R1-L6-Default-Off-1/python/python.exe'
 CONTROLS=[dict(id='R3-Q01',stimulus='clean',reason=None,opens=1,closes=1),
           dict(id='R3-Q02',stimulus='empty_wal',reason='sidecar_unresolved',opens=0,closes=0),
@@ -39,7 +39,10 @@ for control in CONTROLS:
 CONTROLS=CONTROLS[1:]
 for control in CONTROLS:
     control['assertions'].append('typed_file_event_validation')
-    if control['stimulus']=='cleanup_cross_member_restart': control['assertions'].append('distinct_restart_authority_keys')
+    if control['stimulus']=='cleanup_cross_member_restart': control['assertions']+=['distinct_restart_authority_keys','exact_restart_scope_and_profiles']
+PRIOR_CONTROLS=CONTROLS[:6]
+CONTROLS=CONTROLS[6:]
+assert [c['id'] for c in CONTROLS]==['R3-Q08','R3-Q09','R3-Q10']
 
 
 def runtime():
@@ -124,9 +127,8 @@ def admission_fixture(base):
 
 
 def authorize_fixture(base, paths, label):
-    actor='synthetic-operator'; oid=digest((str(base)+label).encode())
-    rules=[dict(actor_id=actor,capability='memory.read',target=str(p),operation='reconcile',decision='allow',reason_code='governance.policy_rule') for p in paths]
-    policy={'actor':actor,'id':oid,'targets':[str(p) for p in paths],'rules':rules}
+    from r2_w2c_completion_evidence import inspection_grant
+    policy=inspection_grant(base,paths,label)
     authority=base/(label+'-authority.json'); publish(authority,policy)
     pinned=sha(authority); loaded=json.loads(authority.read_bytes())
     assert sha(authority)==pinned and loaded==policy,'fixture_authority'
@@ -222,13 +224,15 @@ def _inspect_control(control,row,base,owner,paths,deadline,*,case=None,fixtures=
         row['worker_exit']=code; row['worker_handle_closed']=handle_closed
         assert code==0 and handle_closed,'cleanup_worker_exit'
         worker=json.loads((base/'worker-result.json').read_bytes()); row.update(worker)
-        from r2_w2c_completion_evidence import verify_restart_labels
-        other=owner_for(case.base,deadline); refusals=[]; admissions=[]; restart_access=[]
-        labels=verify_restart_labels(other,paths); row['restart_authorities']=[]
+        from r2_w2c_completion_evidence import verify_restart_labels, q08_targets
+        parent,planned=q08_targets(base); assert paths==planned and owner.parent==parent,'q08_target_identity'
+        refusals=[]; admissions=[]; restart_access=[]
+        labels=verify_restart_labels(parent,paths); row['restart_authorities']=[]
         for target,f in zip(paths,fixtures):
-            with other.acquire([target],profile='other-profile'):
+            other=owner_for(case.base,deadline); profile=f['profile']+'-inspection'
+            with other.acquire([target],profile=profile):
                 label=labels[str(target)]; pin=authorize_fixture(base,[target],label)
-                row['restart_authorities'].append({'target':str(target),'label':label,'sha256':pin,'audit_sha256':sha(base/(label+'-audit.jsonl'))})
+                row['restart_authorities'].append({'target':str(target),'key':other.key(target),'profile':profile,'label':label,'sha256':pin,'audit_sha256':sha(base/(label+'-audit.jsonl'))})
                 restart_files=[]
                 with trace_connections() as events, trace_files(other,paths,restart_files):
                     for action in (lambda:inspect_locked(other,target),):
@@ -286,8 +290,7 @@ def _inspect_control(control,row,base,owner,paths,deadline,*,case=None,fixtures=
 def cleanup_worker(request):
     req=json.loads(request.read_bytes()); base=Path(req['base']); paths=[Path(p) for p in req['paths']]
     assert request==OUT/'R3-Q08/worker-request.json' and base==request.parent and req['freeze']==sha(FREEZE) and APPROVAL.is_file(),'worker_authority'
-    assert json.loads(APPROVAL.read_bytes())=={'approved':True,'source_freeze_sha256':sha(FREEZE)},'worker_approval'
-    assert all(sha(ROOT/p)==h for p,h in json.loads(FREEZE.read_bytes())['files'].items()),'worker_freeze'
+    authorized_freeze()
     runtime()
     owner_base=Path(req['owner_base']); assert owner_base==base/'admission/Q08-admission-fixture','worker_scope'
     assert paths==[owner_base/'collections/a-live/business.sqlite3',owner_base/'collections/b-live/business.sqlite3'],'worker_scope'
@@ -306,9 +309,10 @@ def cleanup_worker(request):
     publish(base/'worker-result.json',row); return 0
 
 
-def validate_row(row,control):
+def validate_row(row,control,*,output=None):
+    output=OUT if output is None else output
     assert row['id']==control['id'] and row['reason']==control['reason'],'control_reason'
-    assert row['authority_sha256']==sha(OUT/row['id']/'inspection-authority.json'),'fixture_authority_binding'
+    assert row['authority_sha256']==sha(output/row['id']/'inspection-authority.json'),'fixture_authority_binding'
     trace=row['trace']; events=[x for x in trace if x['event']!='sql']
     assert row['journal_before']==row['journal_after'],'journal_inventory'
     assert row['finished']<=row['deadline'],'command_deadline'
@@ -355,6 +359,7 @@ def validate_row(row,control):
     if control['stimulus']=='cleanup_cross_member_restart':
         assert row['worker_exit']==0 and row['worker_handle_closed'] and row['restart_refusals']==['inspection_cleanup_unresolved']*4 and len(row['residue'])==1 and row['restart_scope']=='healthy_enrolled_then_actual_bind_admission','restart_refusal_evidence'
         assert len(row['admissible_fixtures'])==len(row['admission_reports'])==2,'admissible_targets'
+        assert len({x['profile'] for x in row['admission_reports']})==2,'distinct_restart_profiles'
         assert len(row['restart_file_events'])==2 and all(not any(e['role']=='original' or e['event'] in ('os.mkdir','os.remove','os.rmdir','os.rename') for e in events) for events in row['restart_file_events']),'restart_access_evidence'
         for events in row['restart_file_events']: validate_file_events(events,originals,scratch/'.r2-inspection')
         for fixture,report in zip(row['admissible_fixtures'],row['admission_reports']):
@@ -366,15 +371,18 @@ def validate_row(row,control):
         stage=Path(row['residue'][0]); members=json.loads((stage/'members.json').read_bytes())
         keys=sorted(digest(os.path.normcase(p).encode()) for p in row['initialized'])
         assert members==keys and stage.name==digest('-'.join(keys).encode()) and (stage/'inspection.sqlite3').is_file(),'residue_membership'
-        authorities=row['restart_authorities']; assert len(authorities)==2 and {a['label'] for a in authorities}=={'restart-'+k for k in keys},'restart_label_set'
+        from r2_w2c_completion_evidence import verify_restart_scope, verify_restart_labels, q08_targets
+        base=output/row['id']; parent,planned=q08_targets(base); labels=verify_restart_labels(parent,planned)
+        assert set(row['initialized'])==set(labels),'q08_target_identity'
+        authorities=row['restart_authorities']; assert len(authorities)==2 and {a['label'] for a in authorities}==set(labels.values()),'restart_label_set'
+        assert {a['profile'] for a in authorities}=={f['profile']+'-inspection' for f in row['admissible_fixtures']},'distinct_inspection_profiles'
         for a in authorities:
-            base=OUT/row['id']; label=a['label']; target=a['target']
-            assert label=='restart-'+digest(os.path.normcase(target).encode()) and target in row['initialized'],'restart_label_target'
+            label=a['label']; target=a['target']; key=digest(os.path.normcase(target).encode())
+            assert labels[target]==label=='restart-'+key and a['key']==key and a['profile']==next(f['profile'] for f in row['admissible_fixtures'] if f['target']==target)+'-inspection','restart_label_target'
             authority=base/(label+'-authority.json'); audit=base/(label+'-audit.jsonl')
             assert sha(authority)==a['sha256'] and sha(audit)==a['audit_sha256'],'restart_authority_hashes'
             grant=json.loads(authority.read_bytes()); records=[json.loads(line) for line in audit.read_bytes().splitlines()]
-            from r2_w2c_completion_evidence import verify_restart_scope
-            verify_restart_scope(label,digest(os.path.normcase(target).encode()),target,grant,records)
+            verify_restart_scope(base,label,key,target,grant,records)
     else: assert not row['residue'],'unexpected_residue'
     if control['stimulus'] in ('empty_wal','shm','second_member_journal'):
         suffix={'empty_wal':'-wal','shm':'-shm','second_member_journal':'-journal'}[control['stimulus']]
@@ -389,17 +397,40 @@ def validate_row(row,control):
         assert state['metadata']['r2_collection_id']==row['initialized'][p] and state['metadata']['r2_authority']=='unbound' and state['metadata']['schema_version']=='3' and not any(state[k] for k in ('sources','records','fts','pending')) and state['integrity']=='ok','qualified_reference_state'
 
 
+def authorized_freeze():
+    from r2_w2c_q01_history_v2 import pinned_json, verify_inventory
+    from project_maya.memory.r2_recovery import read
+    pin=sha(FREEZE)
+    assert read(APPROVAL)=={'approved':True,'source_freeze_sha256':pin},'continuation_approval'
+    freeze=pinned_json(FREEZE,pin)
+    assert freeze['mapping_count']==94 and freeze['standalone_count']==3 and freeze['accepted_standalone_count']==6 and freeze['pure_data_count']==6,'continuation_inventory'
+    verify_inventory(ROOT,freeze['files'],count=freeze['file_count'])
+    return freeze
+
+
+def accepted_history(provenance):
+    from r2_w2c_continuation_history import verify_accepted, OLD, OLD_SHA, PARENT_SHA
+    from r2_w2c_q01_history_v2 import pinned_json
+    binding=verify_accepted(provenance)
+    prior=pinned_json(OLD/'results.json',OLD_SHA)
+    parent=pinned_json(DOC/'maya_r2_w2c_completion_source_freeze_v2.json',PARENT_SHA)
+    parent_mapping=pinned_json(DOC/'maya_r2_w2c_remaining_mapping_v2.json',parent['files']['docs/architecture/maya_r2_w2c_remaining_mapping_v2.json'])
+    assert parent_mapping['controls']==PRIOR_CONTROLS+CONTROLS,'prior_mapping_join'
+    for row,control in zip(prior['controls'],PRIOR_CONTROLS): validate_row(row,control,output=OLD)
+    return binding
+
+
 def validate_qualification(provenance):
     from r2_w2c_completion_history import verify_prior
-    from check_r2_w2c_completion_data import OUT as DATA_OUT, validate_results
-    validate_results()
+    from r2_w2c_q01_history_v2 import verify_inventory
+    binding=accepted_history(provenance)
     result=json.loads((OUT/'results.json').read_bytes())
     assert result['source_freeze_sha256']==sha(FREEZE) and result['runtime']==provenance and result['passed'] is True and result['failure'] is None,'qualification_binding'
     assert [x['id'] for x in result['controls']]==[x['id'] for x in CONTROLS],'qualification_inventory'
     assert result['not_passed']==[] and read_mapping()==CONTROLS,'qualification_mapping'
     assert result['q01']==verify_prior(),'accepted_q01_binding'
-    assert result['pure_data_sha256']==sha(DATA_OUT/'results.json'),'pure_data_binding'
-    assert all(sha(OUT/p)==h for p,h in result['evidence'].items()),'qualification_hashes'
+    assert result['accepted_history']==binding,'accepted_history_binding'
+    verify_inventory(OUT,result['evidence'])
     for row,control in zip(result['controls'],CONTROLS):
         assert row==json.loads((OUT/(row['id']+'.json')).read_bytes()) and row['passed'] is True,'qualification_row'
         validate_row(row,control)
@@ -408,11 +439,9 @@ def validate_qualification(provenance):
 def main():
     from check_r2_w2c import verify_prior
     if not __debug__ or sys.argv[1:]!=['--execute-reviewed'] or not APPROVAL.exists(): raise SystemExit('W2-C read-only qualification not authorized')
-    freeze=json.loads(FREEZE.read_bytes()); assert json.loads(APPROVAL.read_bytes())=={'approved':True,'source_freeze_sha256':sha(FREEZE)}
-    assert all(sha(ROOT/p)==h for p,h in freeze['files'].items()); provenance=runtime()
+    freeze=authorized_freeze(); provenance=runtime()
     assert all(Path(p).is_relative_to(ROOT) and freeze['files'][str(Path(p).relative_to(ROOT)).replace('\\','/')]==h for p,h in provenance['binaries'].items())
-    from check_r2_w2c_completion_data import OUT as DATA_OUT, validate_results
-    validate_results(); assert read_mapping()==CONTROLS; accepted=verify_prior(); OUT.mkdir()
+    binding=accepted_history(provenance); assert read_mapping()==CONTROLS; accepted=verify_prior(); OUT.mkdir()
     results=[]; failure=None
     for control in CONTROLS:
         cid=control['id']; row={'id':cid,'passed':False}
@@ -421,15 +450,15 @@ def main():
             failure={'id':cid,'error':type(exc).__name__,'reason':str(exc)}; row['failure']=failure
         finally: publish(OUT/(cid+'.json'),row)
         if failure: break
-    verify_prior()
+    assert accepted_history(provenance)==binding
     assert all(sha(ROOT/p)==h for p,h in freeze['files'].items()),'source_changed'
     evidence={str(p.relative_to(OUT)):sha(p) for p in OUT.rglob('*') if p.is_file() and not p.name.endswith('.owner')}
-    publish(OUT/'results.json',{'source_freeze_sha256':sha(FREEZE),'runtime':provenance,'q01':accepted,'pure_data_sha256':sha(DATA_OUT/'results.json'),'passed':failure is None and len(results)==9,'controls':results,'failure':failure,'evidence':evidence,'not_passed':[c['id'] for c in CONTROLS if c['id'] not in [r['id'] for r in results]]})
+    publish(OUT/'results.json',{'source_freeze_sha256':sha(FREEZE),'runtime':provenance,'q01':accepted,'accepted_history':binding,'passed':failure is None and len(results)==3,'controls':results,'failure':failure,'evidence':evidence,'not_passed':[c['id'] for c in CONTROLS if c['id'] not in [r['id'] for r in results]]})
     return 0 if failure is None else 2
 
 
 def read_mapping():
-    return json.loads((DOC/'maya_r2_w2c_remaining_mapping.json').read_bytes())['controls']
+    return json.loads((DOC/'maya_r2_w2c_continuation_mapping.json').read_bytes())['controls']
 
 
 if __name__=='__main__':

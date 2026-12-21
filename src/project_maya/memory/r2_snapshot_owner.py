@@ -21,6 +21,15 @@ def encoded(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()
 
 
+def ownership_key(parent,target):
+    path=canonical(target)
+    if path.is_relative_to(parent / '.r2-inspection'):
+        raise ActionDeniedError('scope_mismatch')
+    if not path.is_relative_to(parent) or path == parent or any(':' in p or p.rstrip(' .')!=p for p in path.parts[1:]):
+        raise ActionDeniedError('scope_mismatch')
+    return digest(os.path.normcase(str(path)).encode('utf-8'))
+
+
 class Ownership:
     """Stable pre-open locks retained on an unresolved close."""
 
@@ -43,12 +52,7 @@ class Ownership:
         self.unresolved = False
 
     def key(self, target):
-        path = canonical(target)
-        if path.is_relative_to(self.parent / '.r2-inspection'):
-            raise ActionDeniedError('scope_mismatch')
-        if not path.is_relative_to(self.parent) or path == self.parent or any(':' in p or p.rstrip(' .')!=p for p in path.parts[1:]):
-            raise ActionDeniedError('scope_mismatch')
-        return digest(os.path.normcase(str(path)).encode('utf-8'))
+        return ownership_key(self.parent,target)
 
     def _require_thread(self):
         if self.thread is not threading.current_thread() or self.unresolved:

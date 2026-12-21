@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from project_maya.memory.r2_store import canonical, digest
+from project_maya.memory.r2_snapshot_owner import ownership_key
 
 
 def require(ok,reason):
@@ -20,7 +21,7 @@ def validate_file_events(events, originals, scratch, *, allowed_wal=None):
         return 'original' if path in original else 'scratch' if path==scratch or path.startswith(scratch+os.sep) else None
     writes=[]; probes={}; writable=os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND
     for e in events:
-        require(type(e) is dict and type(e.get('path')) is str and e.get('role')==role(e['path']),'file_event_scope')
+        require(type(e) is dict and type(e.get('path')) is str and 'role' in e and e['role']==role(e['path']),'file_event_scope')
         name=e.get('event'); r=e['role']
         if name in ('open','os.mkdir','os.remove','os.rmdir','os.rename'):
             require(set(e)=={'event','role','path','destination_role','flags'},'file_event_shape')
@@ -43,18 +44,31 @@ def validate_file_events(events, originals, scratch, *, allowed_wal=None):
         require(len(writes)==1 and writes[0]['event']=='open' and os.path.normcase(writes[0]['path'])==os.path.normcase(str(allowed_wal)) and writes[0]['flags']&os.O_CREAT,'original_fault_write')
 
 
-def restart_label(owner,target): return 'restart-'+owner.key(target)
+def q08_targets(base):
+    parent=canonical(base/'admission/Q08-admission-fixture/collections')
+    return parent,[canonical(parent/name/'business.sqlite3') for name in ('a-live','b-live')]
 
 
-def verify_restart_labels(owner,targets):
-    result={str(p):restart_label(owner,p) for p in targets}
+def verify_restart_labels(parent,targets):
+    result={str(p):'restart-'+ownership_key(parent,p) for p in targets}
     require(len(result)==len(targets) and len(set(result.values()))==len(targets),'restart_label_collision')
     return result
 
 
-def verify_restart_scope(label,key,target,grant,records):
-    require(label=='restart-'+key and grant['targets']==[str(target)],'restart_authority_scope')
-    require(len(records)==1 and records[0]['target']==str(target) and records[0]['idempotency_key']==grant['id'] and records[0]['decision']=='allow','restart_audit_scope')
+def inspection_grant(base,targets,label):
+    actor='synthetic-operator'; oid=digest((str(base)+label).encode())
+    rules=[dict(actor_id=actor,capability='memory.read',target=str(p),operation='reconcile',decision='allow',reason_code='governance.policy_rule') for p in targets]
+    return {'actor':actor,'id':oid,'targets':[str(p) for p in targets],'rules':rules}
+
+
+def verify_restart_scope(base,label,key,target,grant,records):
+    expected=inspection_grant(base,[target],label)
+    require(label=='restart-'+key and grant==expected,'restart_authority_scope')
+    audit={'event_type':'authorization.memory','decision':'allow','reason_code':'governance.policy_rule','actor_id':expected['actor'],
+           'capability':'memory.read','target':str(target),'operation':'reconcile','data_classification':'internal','idempotency_key':expected['id'],'metadata':{},'schema_version':1}
+    require(type(records) is list and len(records)==1 and type(records[0]) is dict,'restart_audit_scope')
+    record=dict(records[0]); timestamp=record.pop('timestamp',None)
+    require(isinstance(timestamp,str) and bool(timestamp) and record==audit,'restart_audit_scope')
 
 
 @contextmanager

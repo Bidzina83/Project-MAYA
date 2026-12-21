@@ -11,8 +11,8 @@ import time
 from uuid import uuid4
 
 ROOT=Path(__file__).resolve().parents[1]
-DOC=ROOT/'docs/architecture'; OUT=ROOT/'.codex-build/r2-w2c-completion-1'
-MAP=DOC/'maya_r2_w2c_completion_mapping.json'; FREEZE=DOC/'maya_r2_w2c_completion_source_freeze.json'; APPROVAL=DOC/'maya_r2_w2c_completion_approval.json'
+DOC=ROOT/'docs/architecture'; OUT=ROOT/'.codex-build/r2-w2c-gate-continuation-1'
+MAP=DOC/'maya_r2_w2c_gate_continuation_mapping.json'; FREEZE=DOC/'maya_r2_w2c_gate_continuation_source_freeze.json'; APPROVAL=DOC/'maya_r2_w2c_gate_continuation_approval.json'
 PY=ROOT/'.codex-build/maya-r1-l6-default-off-1-checks/extracted/Maya-R1-L6-Default-Off-1/python/python.exe'
 sys.path.insert(0,str(ROOT/'src')); sys.path.insert(0,str(ROOT/'scripts'))
 from r2_w2c_cases import CASES, IDS
@@ -182,6 +182,8 @@ class CaseRun:
         if forced:
             assert Path(job['f']['target']+'-wal').is_file() and not (root/'owner-closed.json').exists()
             return {'forced':True,'operation_id':read(root/'barrier.json')['operation_id'],'root':root}
+        if not (root/'report.json').is_file():
+            raise RuntimeError(f'host_report_missing: exit={p.returncode}; retained stderr={root / "stderr.txt"}')
         rep=read(root/'report.json'); assert rep['pid']==p.pid and rep['authority_sha256']==job['pin'] and rep['cleanup_verified'] and not rep['forbidden_attempts']
         assert p.returncode==(0 if 'result' in rep else 2)
         if expect_fault: assert rep['fault_hits']==[expect_fault],rep['fault_hits']
@@ -210,27 +212,34 @@ class CaseRun:
             audit=DurablePilotAudit(root/'observer-audit.jsonl')
             from check_r2_w2c_readonly import trace_connections, trace_files
             from r2_w2c_completion_evidence import observe_owner_locks
-            files=[]; sql=[]; closure={}; timing=None; final_hash=None; publication_fault=None
+            files=[]; sql=[]; closure={}; timing={}; publication={'timing':timing,'publisher_error':None,'rename_completed':False,'exact_readback':False,'final_readback_sha256':None}; completed=False
             try:
                 with observe_owner_locks(owner,targets,f['profile'],closure), owner.acquire(targets,profile=f['profile']):
                     with trace_connections() as sql, trace_files(owner,targets,files):
                         h.step=fault_step
-                        timing,final_hash,publication_fault=h.complete(m,runner=read(root/'runner.json'),owner_record=owner_record,maintenance_audit=audit,rules=read(root/'startup-authority.json')['observer_rules'],before_observation=lambda:assert_copy_trace(inspection_events,sql,files,targets,owner.parent/'.r2-inspection'))
+                        h.complete(m,runner=read(root/'runner.json'),owner_record=owner_record,maintenance_audit=audit,rules=read(root/'startup-authority.json')['observer_rules'],before_observation=lambda:assert_copy_trace(inspection_events,sql,files,targets,owner.parent/'.r2-inspection'),publication_evidence=publication)
                 assert time.monotonic()<=limit and not owner._held and not owner.unresolved,'observer_cleanup_deadline'
                 assert_copy_trace(inspection_events,sql,files,targets,owner.parent/'.r2-inspection')
+                publication_fault=publication['publisher_error']
                 assert observer_fault in (None,'summary_raise',publication_fault)
                 if publication_fault:
                     assert hits==[publication_fault]
                     publish(root/'observer-error.json',{'fault':publication_fault,'type':'OSError','independent_readback':True})
+                completed=True
             except Exception as exc:
+                publication['completion_error']={'type':type(exc).__name__,'reason':str(exc)}
                 if observer_fault not in ('observation_short','observation_flush','observation_rename','observation_temporary_readback','observation_close') or hits!=[observer_fault]: raise
                 assert_copy_trace(inspection_events,sql,files,targets,owner.parent/'.r2-inspection')
                 publish(root/'observer-error.json',{'fault':hits[0],'type':type(exc).__name__})
             finally:
-                audit.close()
-                if timing is not None: timing['observer_closed']=time.monotonic()
-                publish(root/'observer-inspections.json',{'events':inspection_events,'sql':sql,'files':files,'closure':closure,'timing':timing,'final_readback_sha256':final_hash})
-            if timing is not None:
+                try: audit.close()
+                finally:
+                    closure['audit_closed']=audit._file.closed and not audit.failed
+                    publication['closure_sample_at']=time.monotonic()
+                    if closure.get('closed') is True and closure['audit_closed'] is True:
+                        timing['observer_closed']=publication['closure_sample_at']
+                    publish(root/'observer-inspections.json',{'events':inspection_events,'sql':sql,'files':files,'closure':closure,'timing':timing,'final_readback_sha256':publication['final_readback_sha256'],'publication':publication})
+            if completed:
                 h.issue_eligibility(m,timing)
                 on_time=time.monotonic()<=limit
                 publish(root/'eligibility-report.json',{'operation_id':m['id'],'receipt_sha256':sha(h.path(m['id'],'eligible')),'readback_in_time':on_time})
@@ -284,7 +293,19 @@ class CaseRun:
         catalog(inspect_file(target),f['expected']); return f
 
     def bind(self,f,mode='synthetic',**kw):
-        r=self.run(f,'bind',approval_mode=mode,**kw); assert r['result']['outcome']=='committed' and not r['result']['audit_unresolved']; assert inspect_file(Path(f['target']))['metadata']['r2_authority'].startswith('bound:'); return r
+        if mode=='human':
+            assert self.id=='C05a' and self.serial==2 and not self.jobs,'manual_readiness_scope'
+            print('\nC05a MANUAL APPROVAL NEXT. Prepare Window B now.',flush=True)
+            print('No approval countdown is running. Type READY in Window A only when both windows are ready.',flush=True)
+            if input('Operator readiness: ').strip()!='READY': raise RuntimeError('operator_not_ready')
+            publish(self.base/'operator-readiness.json',{'case':self.id,'run_id':self.run_id,'command':'C05a-003-bind','ready_at':time.monotonic()})
+            print('C05a starting. Review the request and copy the displayed submission command to Window B.',flush=True)
+        r=self.run(f,'bind',approval_mode=mode,**kw)
+        assert r.get('result',{}).get('outcome')=='committed' and not r['result']['audit_unresolved'],r.get('reason','binding_not_committed')
+        if mode=='human':
+            ready=read(self.base/'operator-readiness.json'); challenge=read(r['root']/'challenge.json'); runner=read(r['root']/'runner.json')
+            assert ready['command']==r['root'].name and ready['run_id']==challenge['run_id'] and ready['ready_at']<=runner['start']<=challenge['opened'],'operator_readiness_binding'
+        assert inspect_file(Path(f['target']))['metadata']['r2_authority'].startswith('bound:'); return r
 
     def mutation(self,f,op,name,**kw):
         revision=f['expected'].get(name,(None,0,False))[1]
@@ -542,6 +563,14 @@ class CaseRun:
             before=inspect_file(Path(f['target'])); r=self.mutation(f,'refresh','acme.txt',fault='mutation_abort'); assert (self.state/'ownership'/f'w2c-{r["operation_id"]}-observed.json').exists(); assert inspect_file(Path(f['target']))==before; self.query(f,rid('acme.txt',CORPUS['acme.txt']))
         elif name=='healthy_other_profile':
             self.mutation(f,'refresh','acme.txt'); alternate=dict(f,profile=f['profile']+'-other'); config=read(Path(f['config'])); config['profile']=alternate['profile']; self.config(alternate,config,'other-profile.json'); self.query(alternate,rid('acme.txt',REFRESH))
+            # A valid final observation must not independently authorize a restart.
+            target=Path(f['target']); oid=read(self.state/'ownership'/f'w2c-target-{key(target)}-tip.json')['id']
+            observation=self.state/'ownership'/f'w2c-{oid}-observed.json'; eligible=self.state/'ownership'/f'w2c-{oid}-eligible.json'
+            before=sha(observation); database=sha(target); receipt_hash=sha(eligible)
+            retained=self.edits/eligible.name; eligible.rename(retained)
+            denied=self.member_refusal(alternate,'read',question=ACME,expected_target=target)
+            assert denied['refusal']=='missing_eligible' and not eligible.exists() and sha(retained)==receipt_hash and sha(observation)==before and sha(target)==database,'missing_eligible_restart'
+            assert not any(e['event']=='original_file_access' for e in denied['trace']),'missing_eligible_original_access'
         else: raise AssertionError(name)
 
     def enroll_restored(self,f):
@@ -624,36 +653,50 @@ def main():
     if not __debug__ or sys.argv[1:]!=['--execute-reviewed'] or not APPROVAL.exists(): raise SystemExit('W2-C execution not authorized')
     from check_r2_w2c_readonly import runtime, OUT as QUAL_OUT, validate_qualification
     provenance=runtime()
-    freeze=json.loads(FREEZE.read_bytes()); assert read(APPROVAL)=={'approved':True,'source_freeze_sha256':sha(FREEZE)}
-    assert freeze['mapping_count']==94 and all(sha(ROOT/p)==h for p,h in freeze['files'].items())
-    assert json.loads(MAP.read_bytes())['cases']==CASES
-    from check_r2_w2c_completion_data import OUT as DATA_OUT, validate_results
-    validate_results(); validate_qualification(provenance)
+    from r2_w2c_q01_history_v2 import pinned_json, verify_inventory
+    pin=sha(FREEZE); assert read(APPROVAL)=={'approved':True,'source_freeze_sha256':pin}
+    freeze=pinned_json(FREEZE,pin)
+    assert freeze['mapping_count']==20 and freeze['accepted_prefix_count']==74 and freeze['standalone_count']==3 and freeze['accepted_standalone_count']==6
+    verify_inventory(ROOT,freeze['files'],count=freeze['file_count'])
+    archive=ROOT/'.codex-build/r2-w2c-continuation-before-protocol-correction'
+    prior=pinned_json(archive/'docs/architecture/maya_r2_w2c_continuation_source_freeze.json','681ccdf96d6c6a710201f664351373b1d1823533a39801bffe200f492ed5a22b')
+    verify_inventory(archive,prior['files'],count=141)
+    assert all(sha(ROOT/p)==h for p,h in prior['files'].items() if p not in ('scripts/check_r2_w2c.py','scripts/r2_w1_approval_file.py')),'qualified_source_changed'
+    remaining=CASES[74:]; remaining_ids=IDS[74:]
+    assert len(remaining)==20 and remaining_ids[0]=='C05a' and remaining_ids[-1]=='C06o' and json.loads(MAP.read_bytes())['cases']==remaining
+    from r2_w2c_continuation_history import DATA_SHA, OLD_SHA
+    continuation_pin='57009951f2b832c4259f306828d798a85e62d52966aa6566b0dfb76dfbb3afc6'
+    pinned_json(QUAL_OUT/'results.json',continuation_pin)
+    validate_qualification(provenance)
+    from r2_w2c_gate_prefix import verify_prefix
+    prefix=verify_prefix()
     accepted=verify_prior(); OUT.mkdir(); run_id=uuid4().hex
     interactive=[]
     lengths={'E':2,'B':3,'A':4,'AB':5,'AD':5,'K':6,'T':7,'H':6}
-    for row in CASES:
+    for row in remaining:
         cid=row['id']; count=lengths[row['fixture']]
         if row['fixture']!='E': interactive.append(f'{cid}-003-bind')
         if row.get('unrelated') or row['action'] in ('backup','restore') or row['fixture']=='T' or row.get('fault')=='missing_member':
             for _ in range(3): interactive.append(f'{cid}-{count+3:03}-bind'); count+=5
         if row['action']=='bind' or row['id'] in ('C05a','C06f'): interactive.append(f'{cid}-{count+1:03}-bind')
         if row['id']=='C05b': interactive.append(f'{cid}-{count+8:03}-bind')
-    publish(OUT/'freeze.json',{'revision':'W2-C-completion','run_id':run_id,'interactive':interactive,'q01':accepted,'pure_data_sha256':sha(DATA_OUT/'results.json'),'standalone_sha256':sha(QUAL_OUT/'results.json'),'sources':{str(ROOT/p):h for p,h in freeze['files'].items()}})
+    publish(OUT/'freeze.json',{'revision':'W2-C','run_id':run_id,'interactive':interactive,'q01':accepted,'pure_data_sha256':DATA_SHA,'accepted_standalone_sha256':OLD_SHA,'continuation_sha256':continuation_pin,'accepted_prefix':prefix,'sources':{str(ROOT/p):h for p,h in freeze['files'].items()}})
     passed=[]; failure=None
-    for row in CASES:
+    for row in remaining:
         case=CaseRun(row,run_id)
         try:
+            print(row['id']+' START',flush=True)
             case.execute(); verify_prior(); passed.append(row['id']); print(row['id']+' PASS',flush=True)
         except Exception as exc:
             failure={'case':row['id'],'reason':str(exc),'type':type(exc).__name__}; print(failure,flush=True); break
         finally: case.cleanup(); case.preserve_case()
     verify_prior()
+    assert verify_prefix()==prefix,'prefix_changed'
     integrity=all(sha(ROOT/p)==h for p,h in freeze['files'].items())
     for evidence in OUT.glob('*-evidence.json'):
         integrity=integrity and all(sha(OUT/p)==h for p,h in read(evidence)['files'].items())
-    publish(OUT/'results.json',{'complete':len(passed)==94 and integrity,'integrity_verified':integrity,'passed':passed if integrity else [],'observed_passes':passed,'not_passed':[i for i in IDS if i not in passed or not integrity],'failure':failure})
-    return 0 if len(passed)==94 and integrity else 1
+    publish(OUT/'results.json',{'complete':len(passed)==20 and integrity,'integrity_verified':integrity,'accepted_prefix':prefix,'passed':passed if integrity else [],'observed_passes':passed,'not_passed':[i for i in remaining_ids if i not in passed or not integrity],'consolidated_passed':prefix['accepted_ids']+passed if integrity else [],'failure':failure})
+    return 0 if len(passed)==20 and integrity else 1
 
 
 from r2_w2c_completion_history import verify_prior

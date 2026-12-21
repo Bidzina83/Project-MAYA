@@ -21,7 +21,7 @@ from .r2_business import R2BusinessMemory, EXTRACTOR, source_name
 from .r2_snapshot_owner import AdmissionJournal, OperationIdentity, Ownership, encoded
 from .r2_store import canonical, digest
 from .r2_inspection import baseline, unchanged, copied_store, check_residue
-from .r2_completion_receipt import validate_receipt, recoverable_publication
+from .r2_completion_receipt import validate_admission, observation_readback
 
 
 def require(condition, reason):
@@ -262,15 +262,19 @@ class History:
         require(o['maintenance_sha256']==sha(command_root/'observer-audit.jsonl') and o['owner_maintenance_sha256']==sha(command_root/'owner-close-audit.jsonl'),'observer_authority')
         if m['operation'] in ('backup','restore') and terminal['decision']=='committed':
             require(publication['members']=={k:{a:b for a,b in v.items() if a not in ('physical','pending')} for k,v in o['states'].items()},'publication_members')
-        receipt=validate_receipt(checked(self.path(oid,'eligible'),'eligible'),self.eligibility_join(m,o),read(command_root/'runner.json')['deadline'])
+        runner=read(command_root/'runner.json'); spec,_=self.authority(m)
+        deadline=spec['inspection_deadline']
+        if (command_root/'challenge.json').is_file(): deadline=min(deadline,read(command_root/'challenge.json')['opened']+45)
+        require(runner['deadline']==deadline,'eligibility_deadline_identity')
         trace=read(command_root/'observer-inspections.json')
-        require(trace['timing']=={k:receipt['timing'][k] for k in ('rename_started','final_verified','observer_closed')} and receipt['join']['final_readback_sha256']==receipt['join']['observation_sha256'],'eligibility_trace_identity')
+        validate_admission(checked(self.path(oid,'eligible'),'eligible'),self.eligibility_join(m,o),deadline,trace,self.observer_keys(m))
         return o
+
+    def observer_keys(self,m):
+        return sorted({member['key'] for member in m['members']}|{'profile-'+digest(m['profile'].encode())})
 
     def eligibility_join(self,m,o):
         root=Path(m['startup']).parent; oid=m['id']; trace=read(root/'observer-inspections.json')
-        keys=sorted({member['key'] for member in m['members']}|{'profile-'+digest(m['profile'].encode())})
-        require(trace['closure']['locks']==keys and trace['closure']['unlocks']==list(reversed(keys)) and trace['closure']['closed'] is True,'observer_lock_evidence')
         return {'operation_id':oid,'members':[member['key'] for member in m['members']],
                 'manifest_sha256':sha(self.path(oid,'manifest')),'startup_sha256':sha(Path(m['startup'])),
                 'runner_sha256':sha(root/'runner.json'),'terminal_sha256':o['join']['terminal_sha256'],
@@ -286,7 +290,7 @@ class History:
         actual=read(root/'observer-inspections.json')['timing']
         require(actual==timing,'observer_timing_identity')
         record={'join':join,'timing':dict(timing,deadline=deadline,authorized=time.monotonic())}
-        validate_receipt(record,join,deadline)
+        validate_admission(record,join,deadline,read(root/'observer-inspections.json'),self.observer_keys(m))
         publish(self.path(m['id'],'eligible'),record)
         self.joined(m)
 
@@ -385,7 +389,7 @@ class History:
             publish(p,{'id':oid,'sha256':digest(encoded(m))},replace=p.exists())
         return m
 
-    def complete(self,m,*,runner,owner_record,maintenance_audit,rules,before_observation):
+    def complete(self,m,*,runner,owner_record,maintenance_audit,rules,before_observation,publication_evidence):
         """Called only by the launcher that observed this child exit."""
         command_root=Path(m['startup']).parent
         require(runner==read(command_root/'runner.json') and owner_record==read(command_root/'owner-closed.json'),'owner_observation')
@@ -441,20 +445,25 @@ class History:
         require(terminal['decision']==owner_record['outcome'],'terminal_outcome')
         before_observation()
         final=self.path(m['id'],'observed'); value={'join':base,'states':states,'owner_sha256':sha(command_root/'owner-closed.json'),'process_sha256':sha(command_root/'runner.json'),'lifecycle_sha256':sha(command_root/'owner-lifecycle.json'),'maintenance_sha256':sha(command_root/'observer-audit.jsonl'),'owner_maintenance_sha256':sha(command_root/'owner-close-audit.jsonl')}
-        timing={}; fault=None; raw=encoded(value)
+        timing=publication_evidence['timing']; raw=encoded(value)
+        publication_evidence['expected_sha256']=digest(raw)
         def step(name):
             if name=='rename':
                 timing['rename_started']=time.monotonic()
                 require(timing['rename_started']<=runner['deadline'],'observation_rename_deadline')
+            if name=='renamed': publication_evidence['rename_completed']=True
             return self.step('observation_'+name)
         try: publish(final,value,step=step)
+        except Exception as exc:
+            publication_evidence['publisher_error']=str(exc)
+            publication_evidence['publisher_error_type']=type(exc).__name__
+            if not isinstance(exc,OSError) or str(exc) not in ('observation_renamed','observation_final_readback'): raise
+        try: actual=final.read_bytes()
         except OSError as exc:
-            fault=str(exc)
-            if not final.is_file() or not recoverable_publication(fault,final.read_bytes(),raw): raise
-        require(final.read_bytes()==raw,'independent_observation_readback')
-        timing['final_verified']=time.monotonic()
-        require(timing['final_verified']<=runner['deadline'],'observation_readback_deadline')
-        return timing,digest(raw),fault
+            publication_evidence['readback_at']=time.monotonic()
+            publication_evidence['readback_error']=str(exc)
+            raise
+        return observation_readback(publication_evidence,actual,raw,time.monotonic(),runner['deadline'])
 
 
 class RecoveryJournal(AdmissionJournal):

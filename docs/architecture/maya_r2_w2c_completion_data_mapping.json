@@ -1,0 +1,12 @@
+{
+  "schema": "maya.r2.w2c.completion-data-mapping.v1",
+  "status": "source review only; no execution approval",
+  "controls": [
+    {"id":"F01","function":"historical","variants":["pinned_inventory","formatted","malformed","duplicate","nonfinite","digest_mismatch"]},
+    {"id":"F02","function":"retained_trace","variants":["retained_q01_trace","expected_counts","original_failure_preserved"]},
+    {"id":"F03","function":"trace_refusals","variants":["missing_destination","original_source","original_destination","original_writable","unknown_event"]},
+    {"id":"F04","function":"restart_labels","variants":["same_basename_distinct_keys","exact_scope","wrong_target"]},
+    {"id":"F05","function":"timing","variants":["valid","late_rename","late_readback","missing_closure","missing","partial","foreign","forged_join","late_authorization"]},
+    {"id":"F06","function":"publication","variants":["renamed","final_readback","missing_final","different_final","late_readback","short","flush","rename","temporary_readback","close"]}
+  ]
+}

@@ -1,0 +1,132 @@
+{
+  "schema": "maya.r2.w2c.remaining-mapping.v2",
+  "status": "source review only; no execution approval",
+  "controls": [
+    {
+      "id": "R3-Q02",
+      "stimulus": "empty_wal",
+      "reason": "sidecar_unresolved",
+      "opens": 0,
+      "closes": 0,
+      "assertions": [
+        "original_file_access_trace",
+        "command_deadline",
+        "independent_copy_cleanup",
+        "typed_file_event_validation"
+      ]
+    },
+    {
+      "id": "R3-Q03",
+      "stimulus": "shm",
+      "reason": "sidecar_unresolved",
+      "opens": 0,
+      "closes": 0,
+      "assertions": [
+        "original_file_access_trace",
+        "command_deadline",
+        "independent_copy_cleanup",
+        "typed_file_event_validation"
+      ]
+    },
+    {
+      "id": "R3-Q04",
+      "stimulus": "second_member_journal",
+      "reason": "sidecar_unresolved",
+      "opens": 0,
+      "closes": 0,
+      "assertions": [
+        "original_file_access_trace",
+        "command_deadline",
+        "independent_copy_cleanup",
+        "typed_file_event_validation"
+      ]
+    },
+    {
+      "id": "R3-Q05",
+      "stimulus": "copy_byte",
+      "reason": "inspection_copy_mismatch",
+      "opens": 0,
+      "closes": 0,
+      "assertions": [
+        "original_file_access_trace",
+        "command_deadline",
+        "independent_copy_cleanup",
+        "verified_access_boundary",
+        "typed_file_event_validation"
+      ]
+    },
+    {
+      "id": "R3-Q06",
+      "stimulus": "original_wal_after_close",
+      "reason": "inspection_changed",
+      "opens": 1,
+      "closes": 1,
+      "assertions": [
+        "original_file_access_trace",
+        "command_deadline",
+        "independent_copy_cleanup",
+        "verified_access_boundary",
+        "typed_file_event_validation"
+      ]
+    },
+    {
+      "id": "R3-Q07",
+      "stimulus": "validator_readback",
+      "reason": "inspection_readback",
+      "opens": 1,
+      "closes": 1,
+      "assertions": [
+        "original_file_access_trace",
+        "command_deadline",
+        "independent_copy_cleanup",
+        "verified_access_boundary",
+        "typed_file_event_validation"
+      ]
+    },
+    {
+      "id": "R3-Q08",
+      "stimulus": "cleanup_cross_member_restart",
+      "reason": "inspection_cleanup_unresolved",
+      "opens": 1,
+      "closes": 1,
+      "assertions": [
+        "original_file_access_trace",
+        "command_deadline",
+        "independent_copy_cleanup",
+        "verified_access_boundary",
+        "actual_enrolled_member_bind_refusal",
+        "typed_file_event_validation",
+        "distinct_restart_authority_keys",
+        "exact_restart_scope_and_profiles"
+      ]
+    },
+    {
+      "id": "R3-Q09",
+      "stimulus": "independent_reference",
+      "reason": null,
+      "opens": 1,
+      "closes": 1,
+      "assertions": [
+        "original_file_access_trace",
+        "command_deadline",
+        "independent_copy_cleanup",
+        "verified_access_boundary",
+        "typed_file_event_validation"
+      ]
+    },
+    {
+      "id": "R3-Q10",
+      "stimulus": "missing_lease",
+      "reason": "lease_required",
+      "opens": 0,
+      "closes": 0,
+      "assertions": [
+        "original_file_access_trace",
+        "command_deadline",
+        "independent_copy_cleanup",
+        "zero_file_access",
+        "typed_file_event_validation"
+      ]
+    }
+  ]
+}
