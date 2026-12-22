@@ -11,8 +11,8 @@ import time
 from uuid import uuid4
 
 ROOT=Path(__file__).resolve().parents[1]
-DOC=ROOT/'docs/architecture'; OUT=ROOT/'.codex-build/r2-w2c-gate-continuation-1'
-MAP=DOC/'maya_r2_w2c_gate_continuation_mapping.json'; FREEZE=DOC/'maya_r2_w2c_gate_continuation_source_freeze.json'; APPROVAL=DOC/'maya_r2_w2c_gate_continuation_approval.json'
+DOC=ROOT/'docs/architecture'; OUT=ROOT/'.codex-build/r2-w2c-gate-continuation-2'
+MAP=DOC/'maya_r2_w2c_gate_continuation_mapping.json'; FREEZE=DOC/'maya_r2_w2c_gate_continuation_source_freeze_v2.json'; APPROVAL=DOC/'maya_r2_w2c_gate_continuation_approval_v2.json'
 PY=ROOT/'.codex-build/maya-r1-l6-default-off-1-checks/extracted/Maya-R1-L6-Default-Off-1/python/python.exe'
 sys.path.insert(0,str(ROOT/'src')); sys.path.insert(0,str(ROOT/'scripts'))
 from r2_w2c_cases import CASES, IDS
@@ -653,25 +653,21 @@ def inspectable_unbound(f):
 
 def main():
     if not __debug__ or sys.argv[1:]!=['--execute-reviewed'] or not APPROVAL.exists(): raise SystemExit('W2-C execution not authorized')
-    from check_r2_w2c_readonly import runtime, OUT as QUAL_OUT, validate_qualification
+    from check_r2_w2c_readonly import runtime
+    from r2_w2c_final_continuation_history import verify_accepted_window_b, RESULT_PIN as WINDOW_B_PIN
     provenance=runtime()
     from r2_w2c_q01_history_v2 import pinned_json, verify_inventory
     pin=sha(FREEZE); assert read(APPROVAL)=={'approved':True,'source_freeze_sha256':pin}
     freeze=pinned_json(FREEZE,pin)
     assert freeze['mapping_count']==20 and freeze['accepted_prefix_count']==74 and freeze['standalone_count']==3 and freeze['accepted_standalone_count']==6
     verify_inventory(ROOT,freeze['files'],count=freeze['file_count'])
-    archive=ROOT/'.codex-build/r2-w2c-continuation-before-protocol-correction'
-    prior=pinned_json(archive/'docs/architecture/maya_r2_w2c_continuation_source_freeze.json','681ccdf96d6c6a710201f664351373b1d1823533a39801bffe200f492ed5a22b')
-    verify_inventory(archive,prior['files'],count=141)
-    assert all(sha(ROOT/p)==h for p,h in prior['files'].items() if p not in ('scripts/check_r2_w2c.py','scripts/r2_w1_approval_file.py')),'qualified_source_changed'
+    assert OUT==approval.W2C_OUT and freeze['window_b_result_sha256']==WINDOW_B_PIN
     remaining=CASES[74:]; remaining_ids=IDS[74:]
     assert len(remaining)==20 and remaining_ids[0]=='C05a' and remaining_ids[-1]=='C06o' and json.loads(MAP.read_bytes())['cases']==remaining
     from r2_w2c_continuation_history import DATA_SHA, OLD_SHA
     continuation_pin='57009951f2b832c4259f306828d798a85e62d52966aa6566b0dfb76dfbb3afc6'
-    pinned_json(QUAL_OUT/'results.json',continuation_pin)
-    validate_qualification(provenance)
-    from r2_w2c_gate_prefix import verify_prefix
-    prefix=verify_prefix()
+    window_b=verify_accepted_window_b(provenance)
+    prefix=window_b['accepted_prefix']
     accepted=verify_prior(); OUT.mkdir(); run_id=uuid4().hex
     interactive=[]
     lengths={'E':2,'B':3,'A':4,'AB':5,'AD':5,'K':6,'T':7,'H':6}
@@ -682,7 +678,7 @@ def main():
             for _ in range(3): interactive.append(f'{cid}-{count+3:03}-bind'); count+=5
         if row['action']=='bind' or row['id'] in ('C05a','C06f'): interactive.append(f'{cid}-{count+1:03}-bind')
         if row['id']=='C05b': interactive.append(f'{cid}-{count+8:03}-bind')
-    publish(OUT/'freeze.json',{'revision':'W2-C','run_id':run_id,'interactive':interactive,'q01':accepted,'pure_data_sha256':DATA_SHA,'accepted_standalone_sha256':OLD_SHA,'continuation_sha256':continuation_pin,'accepted_prefix':prefix,'sources':{str(ROOT/p):h for p,h in freeze['files'].items()}})
+    publish(OUT/'freeze.json',{'revision':'W2-C','run_id':run_id,'interactive':interactive,'q01':accepted,'pure_data_sha256':DATA_SHA,'accepted_standalone_sha256':OLD_SHA,'continuation_sha256':continuation_pin,'accepted_prefix':prefix,'window_b':window_b,'sources':{str(ROOT/p):h for p,h in freeze['files'].items()}})
     passed=[]; failure=None
     for row in remaining:
         case=CaseRun(row,run_id)
@@ -693,11 +689,11 @@ def main():
             failure={'case':row['id'],'reason':str(exc),'type':type(exc).__name__}; print(failure,flush=True); break
         finally: case.cleanup(); case.preserve_case()
     verify_prior()
-    assert verify_prefix()==prefix,'prefix_changed'
+    assert verify_accepted_window_b(provenance)==window_b,'accepted_evidence_changed'
     integrity=all(sha(ROOT/p)==h for p,h in freeze['files'].items())
     for evidence in OUT.glob('*-evidence.json'):
         integrity=integrity and all(sha(OUT/p)==h for p,h in read(evidence)['files'].items())
-    publish(OUT/'results.json',{'complete':len(passed)==20 and integrity,'integrity_verified':integrity,'accepted_prefix':prefix,'passed':passed if integrity else [],'observed_passes':passed,'not_passed':[i for i in remaining_ids if i not in passed or not integrity],'consolidated_passed':prefix['accepted_ids']+passed if integrity else [],'failure':failure})
+    publish(OUT/'results.json',{'complete':len(passed)==20 and integrity,'integrity_verified':integrity,'accepted_prefix':prefix,'window_b':window_b,'passed':passed if integrity else [],'observed_passes':passed,'not_passed':[i for i in remaining_ids if i not in passed or not integrity],'consolidated_passed':prefix['accepted_ids']+passed if integrity else [],'failure':failure})
     return 0 if len(passed)==20 and integrity else 1
 
 
